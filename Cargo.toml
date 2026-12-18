@@ -1,0 +1,11 @@
+[package]
+name = "rust-browser"
+version = "0.0.1"
+edition = "2024"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+cef = { version = "=158.1.1", default-features = false, features = ["sandbox"] }
