@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.0.3
+
+- Added explicit per-page auto sleep consent, manual sleep, and persisted per-tab protection. Sleeping tabs remain selectable and reload their retained URL on demand.
+- Added least-recently-used eviction under configurable private commit, live-view, and idle thresholds, with a cooldown and conservative eligibility checks.
+- Added a native resource row with observed process-tree private commit and CPU, live and sleeping views, and the most recent sleep reason.
+- Added an opt-in release benchmark for fully loaded and managed loopback workloads and a shared process-tree comparator for Rust Browser, Zen, Firefox, and Chrome.
+
 ## 0.0.2
 
 - Added native tab controls, selection and cycling, close and reopen, and keyboard shortcuts.

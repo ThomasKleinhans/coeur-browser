@@ -22,6 +22,9 @@ pub enum Command {
     Stop,
     Focus,
     Go(String),
+    AllowSleep,
+    Sleep,
+    Protect,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -29,6 +32,8 @@ pub struct Tab {
     pub id: Id,
     pub url: String,
     pub title: String,
+    #[serde(default)]
+    pub protected: bool,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -133,6 +138,7 @@ impl Session {
             id,
             url,
             title: String::new(),
+            protected: false,
         });
         self.active = id;
         id
@@ -313,13 +319,17 @@ mod tests {
         let first = session.active;
         session.new_tab("https://www.iana.org/?q=synthetic-secret".to_owned());
         session.save(&dir.0).unwrap();
+        session.tabs[0].protected = true;
+        for index in 3..=101 {
+            session.new_tab(format!("https://example.org/{index}"));
+        }
         session.tabs[0].title = "Title with é".to_owned();
         session.select(first);
         session.save(&dir.0).unwrap();
         let mut restored = Session::load(&dir.0, START).unwrap();
         assert_eq!(restored.tabs, session.tabs);
         assert_eq!(restored.active, first);
-        assert_eq!(restored.new_tab(START.to_owned()), 3);
+        assert_eq!(restored.new_tab(START.to_owned()), 102);
         let path = dir.0.join(SESSION_FILE);
         let original = fs::read(&path).unwrap();
         let marker = b"synthetic-secret";

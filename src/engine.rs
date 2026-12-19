@@ -7,6 +7,8 @@ use crate::{
 use cef::*;
 
 pub enum Event {
+    Interaction,
+    Capture(bool),
     Address(String),
     Title(String),
     Loading(bool, bool, bool),
@@ -24,11 +26,51 @@ pub fn client(id: Id) -> Client {
 wrap_client! {
     struct TabClient { id: Id }
     impl Client {
+        fn input_handler(&self) -> Option<InputHandler> { Some(Activity::new(self.id)) }
         fn life_span_handler(&self) -> Option<LifeSpanHandler> { Some(Lifetime::new(self.id)) }
         fn display_handler(&self) -> Option<DisplayHandler> { Some(Display::new(self.id)) }
         fn load_handler(&self) -> Option<LoadHandler> { Some(Load::new(self.id)) }
         fn request_handler(&self) -> Option<RequestHandler> { Some(Navigation::new(self.id)) }
         fn download_handler(&self) -> Option<DownloadHandler> { Some(Downloads::new(self.id)) }
+    }
+}
+
+// UI-thread observations only. Never copy text, key codes, coordinates or
+// native event handles. Every callback leaves Chromium's input routing intact.
+wrap_input_handler! {
+    struct Activity { id: Id }
+    impl InputHandler {
+        fn on_pre_keyboard_event(
+            &self, _browser: Option<&mut Browser>, input: Option<&KeyboardInputEvent>,
+            context: Option<&InputEventContext>, _shortcut: Option<&mut i32>,
+        ) -> i32 {
+            if input.is_some_and(|key| key.type_ == KeyEventType::CHAR
+                || (key.type_ != KeyEventType::KEYUP
+                    && context.is_none_or(|ctx| ctx.focus_on_editable_field != 0))) {
+                event(self.id, Event::Interaction);
+            }
+            0
+        }
+
+        fn on_pre_mouse_event(
+            &self, _browser: Option<&mut Browser>, input: Option<&MouseInputEvent>,
+        ) -> i32 {
+            if input.is_some_and(|mouse| mouse.type_ == MouseInputEventType::DOWN) {
+                event(self.id, Event::Interaction);
+            }
+            0
+        }
+
+        fn on_pre_gesture_event(
+            &self, _browser: Option<&mut Browser>, input: Option<&GestureInputEvent>,
+        ) -> i32 {
+            if input.is_some_and(|gesture| matches!(gesture.type_,
+                GestureInputEventType::TAP_DOWN | GestureInputEventType::TAP
+                | GestureInputEventType::LONG_PRESS | GestureInputEventType::DOUBLE_TAP)) {
+                event(self.id, Event::Interaction);
+            }
+            0
+        }
     }
 }
 
@@ -95,6 +137,9 @@ wrap_request_handler! {
             &self, _browser: Option<&mut Browser>, frame: Option<&mut Frame>,
             request: Option<&mut Request>, _gesture: i32, _redirect: i32,
         ) -> i32 {
+            if request.as_ref().is_none_or(|r| CefString::from(&r.method()).to_string() != "GET") {
+                event(self.id, Event::Interaction);
+            }
             if frame.is_some_and(|f| f.is_main() == 0)
                 || request.is_some_and(|r| safe_url(&CefString::from(&r.url()).to_string()))
             {
@@ -128,6 +173,17 @@ wrap_request_handler! {
 wrap_display_handler! {
     struct Display { id: Id }
     impl DisplayHandler {
+        // Source access is observable. Playback without capture is not.
+        fn on_media_access_change(&self, _browser: Option<&mut Browser>, video: i32, audio: i32) {
+            event(self.id, Event::Capture(video != 0 || audio != 0));
+        }
+
+        fn on_fullscreen_mode_change(&self, _browser: Option<&mut Browser>, fullscreen: i32) {
+            if fullscreen != 0 {
+                event(self.id, Event::Interaction);
+            }
+        }
+
         fn on_address_change(
             &self, _browser: Option<&mut Browser>, frame: Option<&mut Frame>, url: Option<&CefString>,
         ) {
@@ -174,6 +230,7 @@ wrap_download_handler! {
         fn can_download(
             &self, _browser: Option<&mut Browser>, _url: Option<&CefString>, _method: Option<&CefString>,
         ) -> i32 {
+            event(self.id, Event::Interaction);
             event(self.id, Event::Error("Downloads are disabled".into()));
             0
         }
@@ -183,6 +240,7 @@ wrap_download_handler! {
             _name: Option<&CefString>, _callback: Option<&mut BeforeDownloadCallback>,
         ) -> i32 {
             // Claim the download without retaining or executing the continuation.
+            event(self.id, Event::Interaction);
             event(self.id, Event::Error("Downloads are disabled".into()));
             1
         }

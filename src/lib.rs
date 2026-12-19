@@ -1,6 +1,8 @@
 mod controls;
 mod core;
 mod engine;
+mod monitor;
+mod policy;
 mod storage;
 mod ui;
 

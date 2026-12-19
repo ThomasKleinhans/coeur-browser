@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Browser memory fixture</title>
+<style>
+  body { margin: 2rem auto; max-width: 62rem; font: 16px system-ui; }
+  article { padding: .8rem 1rem; border-bottom: 1px solid #bbb; }
+</style>
+<h1>Browser memory fixture</h1>
+<input aria-label="Unsaved note" placeholder="Type a note">
+<main></main>
+<script>
+  const tab = Number(new URLSearchParams(location.search).get("tab"));
+  const payload = new Uint32Array(3 * 1024 * 1024 / 4);
+  for (let i = 0; i < payload.length; i++) {
+    payload[i] = Math.imul(i + 1, 2654435761) ^ tab;
+  }
+  window.fixturePayload = payload;
+  document.title = "Memory fixture " + tab;
+  const content = document.querySelector("main");
+  for (let i = 0; i < 80; i++) {
+    const row = document.createElement("article");
+    row.textContent = "Reading section " + (i + 1) + " · " +
+      "The fixture uses the same content and JavaScript allocation in every browser.";
+    content.append(row);
+  }
+  const height = content.offsetHeight;
+  fetch("/ready?tab=" + tab, {
+    method: "POST",
+    body: String(height + payload[tab]),
+    cache: "no-store",
+  });
+</script>
+</html>

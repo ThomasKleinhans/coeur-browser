@@ -20,6 +20,9 @@ enum Action {
     Forward,
     Reload,
     Focus,
+    AllowSleep,
+    Sleep,
+    Protect,
 }
 
 impl Action {
@@ -34,6 +37,9 @@ impl Action {
             Self::Forward => Command::Forward,
             Self::Reload => Command::Reload,
             Self::Focus => Command::Focus,
+            Self::AllowSleep => Command::AllowSleep,
+            Self::Sleep => Command::Sleep,
+            Self::Protect => Command::Protect,
         });
     }
 }
@@ -168,7 +174,19 @@ pub struct Controls {
     forward: LabelButton,
     load: LabelButton,
     loading: Rc<Cell<bool>>,
+    resource_summary: Textfield,
+    allow_sleep: LabelButton,
+    sleep: LabelButton,
+    protect: LabelButton,
+    resource_actions: Cell<Option<ResourceActions>>,
     status: Textfield,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct ResourceActions {
+    protected: bool,
+    allowed: bool,
+    confirmation: Option<bool>,
 }
 
 fn button(label: &str, action: ButtonAction) -> Option<LabelButton> {
@@ -193,6 +211,19 @@ fn row() -> Option<(Panel, BoxLayout)> {
 
 fn add_button(panel: &Panel, button: &LabelButton) {
     panel.add_child_view(Some(&mut View::from(button)));
+}
+
+fn read_only_field(name: &str) -> Option<Textfield> {
+    let field = textfield_create(None)?;
+    field.set_read_only(1);
+    field.set_focusable(0);
+    field.set_accessible_name(Some(&CefString::from(name)));
+    Some(field)
+}
+
+fn label(button: &LabelButton, text: &str, accessible_name: &str) {
+    button.set_text(Some(&CefString::from(text)));
+    button.set_accessible_name(Some(&CefString::from(accessible_name)));
 }
 
 impl Controls {
@@ -240,13 +271,24 @@ impl Controls {
         navigation.add_child_view(Some(&mut address_view));
         navigation_layout.set_flex_for_view(Some(&mut address_view), 1);
 
-        let status = textfield_create(None)?;
-        status.set_read_only(1);
-        status.set_focusable(0);
-        status.set_accessible_name(Some(&CefString::from("Page status")));
+        let (resources, resources_layout) = row()?;
+        let resource_summary = read_only_field("Browser resource usage")?;
+        let mut summary_view = View::from(&resource_summary);
+        resources.add_child_view(Some(&mut summary_view));
+        resources_layout.set_flex_for_view(Some(&mut summary_view), 1);
+        let protect = button("Protect tab", ButtonAction::Fixed(Action::Protect))?;
+        let allow_sleep = button("Allow auto sleep", ButtonAction::Fixed(Action::AllowSleep))?;
+        let sleep = button("Sleep tab", ButtonAction::Fixed(Action::Sleep))?;
+        for button in [&protect, &allow_sleep, &sleep] {
+            add_button(&resources, button);
+        }
+
+        let status = read_only_field("Page status")?;
 
         window.add_child_view_at(Some(&mut View::from(&tabs)), 0);
         window.add_child_view_at(Some(&mut View::from(&navigation)), 1);
+        // The shell inserts the browser view at index 2, above both status rows.
+        window.add_child_view(Some(&mut View::from(&resources)));
         window.add_child_view(Some(&mut View::from(&status)));
         for (index, shortcut) in SHORTCUTS.iter().enumerate() {
             window.set_accelerator(
@@ -270,8 +312,75 @@ impl Controls {
             forward,
             load,
             loading,
+            resource_summary,
+            allow_sleep,
+            sleep,
+            protect,
+            resource_actions: Cell::new(None),
             status,
         })
+    }
+
+    pub fn resources(
+        &self,
+        summary: &str,
+        protected: bool,
+        allowed: bool,
+        confirmation: Option<bool>,
+    ) {
+        if field_text(&self.resource_summary) != summary {
+            self.resource_summary
+                .set_text(Some(&CefString::from(summary)));
+        }
+        let actions = ResourceActions {
+            protected,
+            allowed,
+            confirmation,
+        };
+        if self.resource_actions.replace(Some(actions)) == Some(actions) {
+            return;
+        }
+        if protected {
+            label(
+                &self.protect,
+                "Unprotect tab",
+                "Remove sleep protection from this tab",
+            );
+        } else {
+            label(
+                &self.protect,
+                "Protect tab",
+                "Protect this tab from sleeping",
+            );
+        }
+        match (allowed, confirmation) {
+            (_, Some(false)) => label(
+                &self.allow_sleep,
+                "Confirm auto sleep",
+                "Confirm one automatic sleep for this page",
+            ),
+            (true, _) => label(
+                &self.allow_sleep,
+                "Revoke auto sleep",
+                "Revoke automatic sleep permission for this page",
+            ),
+            (false, _) => label(
+                &self.allow_sleep,
+                "Allow auto sleep",
+                "Allow one automatic sleep for this page",
+            ),
+        }
+        if confirmation == Some(true) {
+            label(
+                &self.sleep,
+                "Confirm sleep",
+                "Confirm immediate sleep for this tab",
+            );
+        } else {
+            label(&self.sleep, "Sleep tab", "Sleep this tab now");
+        }
+        self.allow_sleep.set_enabled(i32::from(!protected));
+        self.sleep.set_enabled(i32::from(!protected));
     }
 
     #[allow(clippy::too_many_arguments)]

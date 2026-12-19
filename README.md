@@ -1,6 +1,6 @@
-# Rust Browser 0.0.2
+# Rust Browser 0.0.3
 
-A Windows 11 x86-64 browser prototype built with Rust and Chromium Embedded Framework (CEF). Its native controls provide tabs, an address and search field, and Back, Forward, and Reload or Stop. See the [changelog](CHANGELOG.md) and [tab architecture decision](docs/adr/0002-tabs.md).
+A Windows 11 x86-64 browser prototype built with Rust and Chromium Embedded Framework (CEF). Its native controls cover navigation, tabs, optional tab sleep, and browser-process resource use. See the [changelog](CHANGELOG.md), [tab architecture decision](docs/adr/0002-tabs.md), and [resource manager decision](docs/adr/0003-resources.md).
 
 ## Build and run
 
@@ -46,11 +46,29 @@ $env:RUST_BROWSER_SEARCH = 'https://www.google.com/search?q={query}'
 .\target\release\rust_browser.exe
 ```
 
-The default profile is `%LOCALAPPDATA%\RustBrowser`. It holds Chromium's browsing data and the Windows user-protected `tabs.dat` snapshot. The snapshot contains tab IDs, order, titles, full URLs, and the active tab. Windows [DPAPI](https://learn.microsoft.com/en-us/windows/win32/api/dpapi/nf-dpapi-cryptprotectdata) protects the snapshot for the current user. Programs running under that account may still read it. Full URLs can include private terms and parameters. This protection applies only to the snapshot. If it cannot be restored, close the browser and move `tabs.dat` to a safe backup before starting fresh. A normal shutdown saves the session. Recently closed tabs are held in memory for the current run. A restart restores URLs and titles, with no browser back/forward history or form state restored by the tab model.
+The default profile is `%LOCALAPPDATA%\RustBrowser`. It holds Chromium's browsing data and the Windows user-protected `tabs.dat` snapshot. The snapshot contains tab IDs, order, titles, full URLs, sleep protection, and the active tab. Windows [DPAPI](https://learn.microsoft.com/en-us/windows/win32/api/dpapi/nf-dpapi-cryptprotectdata) protects the snapshot for the current user. Programs running under that account may still read it. Full URLs can include private terms and parameters. This protection applies only to the snapshot. If it cannot be restored, close the browser and move `tabs.dat` to a safe backup before starting fresh. A normal shutdown saves the session. Recently closed tabs are held in memory for the current run. A restart restores URLs and titles, with no browser back/forward history or form state restored by the tab model.
 
 Set `RUST_BROWSER_PROFILE` to another absolute path for a separate local profile. The QA harness also sets `RUST_BROWSER_URL` to a loopback start page and supplies a fresh temporary profile.
 
-### Smoke test and benchmark
+### Tab sleep and resource use
+
+- **Allow auto sleep** then **Confirm auto sleep** permits one discard of the selected page after you switch away. Choose **Revoke auto sleep** to withdraw permission while the page is selected. Navigating, reactivating the page, or interacting with content revokes consent. The policy leaves unapproved pages live.
+- **Sleep tab** then **Confirm sleep** switches to another tab and asks CEF to close the selected page. At least two tabs are required. The tab stays in the strip and selecting it opens a fresh view at the retained URL. Save your work first. Page history, script state, form edits, and reading position can be lost when a view closes.
+- **Protect tab** prevents both automatic and manual sleep. This preference survives normal shutdown. The browser also excludes pages that are loading, have observed interaction or capture, or display a page error. CEF can report capture, while the app relies on explicit consent and tab protection for cases such as playback, picture-in-picture, and script-managed drafts.
+- The tab strip shows `[L]` for an ordinary live tab, `[-]` for an unloaded session tab, `[Z]` for a tab put to sleep, `[?]` for a pending sleep request, `[P]` for a protected live tab, and `[A]` for a live tab with automatic sleep permission. The resource row shows process-tree private commit, CPU as a percentage of one logical core, observed process count, live and asleep counts, and the most recent sleep reason.
+
+Set these environment variables in the launch shell to tune automatic sleep. Restart the browser to apply changes.
+
+| Variable | Default | Effect |
+| --- | ---: | --- |
+| `RUST_BROWSER_BUDGET_MIB` | 2048 | Soft process-tree private commit threshold in MiB. `0` disables pressure from this threshold. |
+| `RUST_BROWSER_MAX_LIVE` | 12 | Soft live view threshold, including protected views. `0` disables this trigger. |
+| `RUST_BROWSER_IDLE_SECS` | 1800 | Maximum eligible idle time before an idle-triggered sleep. `0` disables this trigger. |
+| `RUST_BROWSER_COOLDOWN_SECS` | 60 | Minimum age of the live view and minimum time since it moved to the background. The minimum accepted effective value is one second. |
+
+The policy takes the least recently active eligible tab and closes at most one view at a time. If each background tab is protected or ineligible, the browser can exceed the targets. RAM and CPU are estimates for the observed process tree. Shared processes prevent meaningful per-tab attribution.
+
+### Smoke test and benchmarks
 
 See [v0.0.2 validation](qa/v0.0.2.md) for the automated two-launch tab test, sandbox check and measured results.
 
@@ -60,7 +78,20 @@ pwsh -NoProfile -File .\qa\browser-check.ps1 -Exe $exe -Mode Smoke
 pwsh -NoProfile -File .\qa\browser-check.ps1 -Exe $exe -Mode Benchmark -Runs 3
 ```
 
-The benchmark starts a fresh profile for each loopback fixture run. It records process-tree private memory in MiB, CPU as a percentage of one logical core, observed process counts, and readiness and shutdown times. Record the OS build, GPU and driver, power mode, display scale, and window dimensions with the results. Private bytes measure committed private memory. See the [benchmark protocol](qa/README.md) for the settle period, sampling, and measurement limits.
+The PowerShell benchmark records private commit, CPU, observed process counts, and readiness and shutdown times with fresh profiles. See the [original benchmark protocol](qa/README.md) for its sampling and timing.
+
+The v0.0.3 comparator uses Python 3.11 or later with `psutil` installed and an interactive Windows desktop. Build the instrumented DLL after staging the regular release. This replaces the DLL in `target/release`. Run `. .\build.ps1` again to restore the normal build afterward.
+
+```powershell
+. .\build.ps1
+cargo build --locked --release --features resource-bench
+python .\benchmarks\compare.py --browser rust --tabs 50 --runs 3 --out target/loaded-50.json
+python .\benchmarks\compare.py --browser rust --tabs 50 --runs 3 --managed --out target/managed-50.json
+```
+
+For a quick, network-independent CI check after staging and dependency provisioning, run `python .\benchmarks\compare.py --browser rust --tabs 1 --runs 1 --settle 1 --seconds 2 --timeout 30 --out target/ci-browser.json` on an interactive Windows runner. This checks launch, loopback readiness, measurement, and shutdown. It has no performance threshold.
+
+Run the comparator for `--browser zen`, `--browser firefox`, and `--browser chrome` without `--managed` on the same machine. Pass `--exe` with an absolute path for a nonstandard install. Use the same `--tabs` value (1, 10, or 50), settle duration, and sample duration. The same loopback page and per-tab allocation are used across browsers, with a fresh isolated profile for each run. Keep runs sequential. Record the OS build, GPU and driver, power mode, display scale, and observed window sizes. Require successful page readiness and process exit before interpreting results. Compare the managed variant separately from the fully loaded variants because discarded pages retain metadata only. See [project status](STATUS.md) for recorded validation.
 
 ## Architecture
 
@@ -75,12 +106,11 @@ The Cargo configuration links directly to the C API in libcef.lib via the cef-rs
 
 The Windows entry point uses CEF's matching sandbox-enabled bootstrap executable for both the browser and child processes. The bootstrap owns the sandbox information and passes it to the Rust DLL. Rust dispatches subprocess roles before creating UI. The browser process initializes CEF on the main thread and quits its message loop after browser closure, then shuts down CEF. The Windows bootstrap and staging are platform-specific. CEF Views is available for future platform ports. [CEF sandbox setup](https://chromiumembedded.github.io/cef/sandbox_setup) · [cef-rs Windows example](https://github.com/tauri-apps/cef-rs/blob/6c4b3df07387a600a2dc77e0a8cf2f4c87cdcb46/examples/cefsimple/src/win.rs)
 
-## Scope and next milestone
+## Scope and limitations
 
 - The supported target is Windows 11 x86-64. The prototype has one window. User-initiated HTTP(S) links that request a supported tab disposition can open a new tab. Other pop-ups are blocked. Downloads are disabled and show a status message.
-- Restored background tabs initially use only session metadata. After selection, views remain live when hidden. Automatic hibernation, multi-window support, extensions, workspaces, private browsing mode, and synchronization are outside this milestone.
+- Restored background tabs initially use only session metadata. A live background view keeps its Chromium state until closed or discarded. This release implements discard and reload. Multi-window support, extensions, workspaces, private browsing mode, and synchronization remain outside scope.
 - The loopback fixture establishes one reproducible baseline. Web compatibility, hardware acceleration across drivers, IME, accessibility, and mixed-DPI behavior each need broader coverage.
-- Next, automate an interactive Windows release smoke test, verify sandbox and process roles on supported machines, and establish idle and active-page baselines. Revisit custom chrome or off-screen rendering when a concrete UI requirement warrants the additional host integration.
 
 ## 0.0.1 reference validation on Windows 11 build 26300
 

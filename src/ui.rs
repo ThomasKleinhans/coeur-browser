@@ -1,5 +1,6 @@
 #[cfg(feature = "resource-bench")]
 mod bench;
+mod resources;
 #[cfg(feature = "tab-smoke")]
 mod smoke;
 use crate::{
@@ -8,6 +9,7 @@ use crate::{
     engine::{self, Event},
 };
 use cef::*;
+use resources::{Activity, Manager};
 use std::{
     cell::{Cell, RefCell},
     collections::{HashMap, HashSet},
@@ -18,6 +20,7 @@ use std::{
 // the view hierarchy (especially important inside DoClose and button handlers).
 thread_local! {
     static SHELL: RefCell<Option<Shell>> = const { RefCell::new(None) };
+    static INVALIDATIONS: RefCell<HashMap<Id, usize>> = RefCell::new(HashMap::new());
     static EXIT: Cell<bool> = const { Cell::new(false) };
 }
 
@@ -51,7 +54,43 @@ fn post(message: Message) {
 pub fn command(cmd: Command) {
     post(Message::Command(cmd));
 }
+fn invalidates_sleep(event: &Event) -> bool {
+    matches!(
+        event,
+        Event::Interaction
+            | Event::Capture(_)
+            | Event::Loading(true, ..)
+            | Event::Address(_)
+            | Event::Crashed
+            | Event::Error(_)
+    )
+}
+
+fn event_pending(id: Id) -> bool {
+    INVALIDATIONS.with_borrow(|counts| counts.contains_key(&id))
+}
+
+fn acknowledge(id: Id) {
+    INVALIDATIONS.with_borrow_mut(|counts| {
+        if let Some(count) = counts.get_mut(&id) {
+            *count -= 1;
+            if *count == 0 {
+                counts.remove(&id);
+            }
+        }
+    });
+}
+
+fn mark_pending(id: Id, event: &Event) {
+    // All originating handlers run on the CEF UI thread. Mark unsafe-to-sleep
+    // synchronously, including callbacks re-entering while SHELL is borrowed.
+    if invalidates_sleep(event) {
+        INVALIDATIONS.with_borrow_mut(|counts| *counts.entry(id).or_default() += 1);
+    }
+}
+
 pub fn event(id: Id, event: Event) {
+    mark_pending(id, &event);
     post(Message::Browser(id, event));
 }
 
@@ -94,6 +133,7 @@ wrap_window_delegate! {
 }
 
 struct Live {
+    activity: Activity,
     view: BrowserView,
     loading: bool,
     back: bool,
@@ -102,6 +142,7 @@ struct Live {
 }
 
 struct Shell {
+    resources: Manager,
     window: Window,
     layout: BoxLayout,
     controls: Controls,
@@ -117,6 +158,7 @@ struct Shell {
 
 impl Shell {
     fn show(&mut self) {
+        self.selection_changed();
         let id = self.session.active;
         self.pending_selection = self.retiring.contains(&id).then_some(id);
         self.error.clear();
@@ -135,9 +177,11 @@ impl Shell {
                 self.window.add_child_view_at(Some(&mut child), 2);
                 if view.browser().is_some() {
                     self.layout.set_flex_for_view(Some(&mut child), 1);
+                    self.resources.sleeping.remove(&id);
                     self.live.insert(
                         id,
                         Live {
+                            activity: Activity::new(),
                             view,
                             loading: true,
                             back: false,
@@ -173,12 +217,16 @@ impl Shell {
             .session
             .tabs
             .iter()
-            .map(|t| (t.id, t.title.clone()))
+            .map(|t| (t.id, self.tab_label(t)))
             .collect();
         let page = self.live.get(&tab.id);
         let mut status = page.map_or("", |p| p.notice.as_str());
         if !self.error.is_empty() {
             status = &self.error;
+        }
+        let warning = self.resource_summary();
+        if let Some(text) = warning {
+            status = text;
         }
         self.controls.update(
             &tabs,
@@ -197,6 +245,7 @@ impl Shell {
             Message::Destroyed => self.destroyed = true,
             Message::Browser(id, Event::Closed) => {
                 self.retiring.remove(&id);
+                self.resources.closed(id);
                 if self.live.remove(&id).is_some() && !EXIT.get() {
                     self.error = "Page closed. Reload to retry.".into();
                     self.paint();
@@ -226,8 +275,22 @@ impl Shell {
             Message::Browser(id, Event::Ready) => {
                 if self.live.contains_key(&id) {
                     let shutdown = self.shutdown_request == Some(id);
+                    let sleep = self.resources.pending.remove(&id);
                     self.detach(id);
-                    if shutdown || self.session.tabs.len() == 1 {
+                    if shutdown {
+                        self.shutdown_request = None;
+                        self.shutdown();
+                    } else if let Some(reason) = sleep {
+                        self.resources.sleeping.insert(id, reason);
+                        self.resources.last_reason = Some(reason);
+                        if self.shutdown_request.is_none() {
+                            if self.session.active == id {
+                                self.show();
+                            } else {
+                                self.paint();
+                            }
+                        }
+                    } else if self.session.tabs.len() == 1 {
                         self.shutdown();
                     } else {
                         self.session.close(id);
@@ -235,7 +298,12 @@ impl Shell {
                     }
                 }
             }
-            Message::Browser(id, ev) => self.receive(id, ev),
+            Message::Browser(id, ev) => {
+                if invalidates_sleep(&ev) {
+                    acknowledge(id);
+                }
+                self.receive(id, ev);
+            }
         }
         if self.destroyed && self.retiring.is_empty() && self.live.is_empty() {
             quit_message_loop();
@@ -246,6 +314,7 @@ impl Shell {
         // A Ready callback authorizes tearing down just this view. Do not
         // ask the same host to close twice after intercepting DoClose.
         self.pending_selection = None;
+        self.resources.confirm = None;
         // Keep the selected page available if another tab vetoes shutdown.
         let candidate = self
             .live
@@ -255,6 +324,9 @@ impl Shell {
         if let Some((&id, page)) = candidate {
             self.shutdown_request = Some(id);
             if let Some(host) = page.view.browser().and_then(|b| b.host()) {
+                // Preserve session membership even if a command cancels the
+                // window close before this host's asynchronous Ready arrives.
+                self.resources.pending.entry(id).or_insert("window close");
                 host.close_browser(0);
                 return;
             }
@@ -267,7 +339,6 @@ impl Shell {
     }
 
     fn detach(&mut self, id: Id) {
-        self.shutdown_request = None;
         if let Some(page) = self.live.remove(&id) {
             self.retiring.insert(id);
             self.window
@@ -277,9 +348,14 @@ impl Shell {
 
     fn apply(&mut self, cmd: Command) {
         use Command::*;
+        if !matches!(cmd, AllowSleep | Sleep) {
+            self.resources.confirm = None;
+        }
         let id = self.session.active;
         let browser = self.live.get(&id).and_then(|page| page.view.browser());
         match cmd {
+            AllowSleep | Sleep => self.request_sleep(matches!(cmd, Sleep)),
+            Protect => self.toggle_protection(),
             New => {
                 self.session.new_tab(self.start.clone());
                 self.show();
@@ -301,6 +377,8 @@ impl Shell {
             }
             Close if self.session.tabs.len() == 1 => self.window.close(),
             Close => {
+                self.resources.sleeping.remove(&id);
+                self.resources.pending.remove(&id);
                 if let Some(host) = browser.and_then(|b| b.host()) {
                     self.shutdown_request = None;
                     host.close_browser(0);
@@ -312,6 +390,9 @@ impl Shell {
             Focus => self.controls.focus(),
             Go(input) => match core::resolve(&input) {
                 Ok(url) => {
+                    if let Some(page) = self.live.get_mut(&id) {
+                        page.activity.allowed = false;
+                    }
                     self.error.clear();
                     if let Some(frame) = browser.and_then(|b| b.main_frame()) {
                         frame.load_url(Some(&CefString::from(url.as_str())));
@@ -330,6 +411,9 @@ impl Shell {
             },
             Reload if browser.is_none() => self.show(),
             Back | Forward | Reload | Stop => {
+                if let Some(page) = self.live.get_mut(&id) {
+                    page.activity.allowed = false;
+                }
                 if let Some(b) = browser {
                     match cmd {
                         Back => b.go_back(),
@@ -349,7 +433,19 @@ impl Shell {
         let Some(tab) = self.session.tabs.iter_mut().find(|t| t.id == id) else {
             return;
         };
+        // Once locked, repeated typing and clicks don't change the UI.
+        if matches!(ev, Event::Interaction) && page.activity.interacted && !page.activity.allowed {
+            return;
+        }
+        if invalidates_sleep(&ev) {
+            page.activity.allowed = false;
+            if id == self.session.active {
+                self.resources.confirm = None;
+            }
+        }
         match ev {
+            Event::Interaction => page.activity.interacted = true,
+            Event::Capture(on) => page.activity.capture = on,
             Event::Popup(url) if self.shutdown_request.is_none() && core::safe_url(&url) => {
                 self.session.new_tab(url);
                 self.show();
@@ -403,6 +499,7 @@ pub fn open(session: Session, start: &str) -> bool {
     };
     window.set_title(Some(&CefString::from("Rust Browser")));
     let mut shell = Shell {
+        resources: Manager::new(),
         window,
         layout,
         controls,
@@ -417,6 +514,7 @@ pub fn open(session: Session, start: &str) -> bool {
     };
     shell.show();
     shell.window.show();
+    resources::schedule();
     SHELL.with_borrow_mut(|slot| *slot = Some(shell));
     #[cfg(feature = "tab-smoke")]
     if crate::is_fixture_url(start) {
@@ -433,4 +531,23 @@ pub fn finish() -> Option<Session> {
     SHELL
         .with_borrow_mut(Option::take)
         .map(|shell| shell.session)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pending_activity_blocks_sleep_until_all_invalidations_are_processed() {
+        let id = 27;
+        mark_pending(id, &Event::Interaction);
+        mark_pending(id, &Event::Loading(true, false, false));
+        mark_pending(id + 1, &Event::Title("New title".into()));
+        assert!(event_pending(id));
+        assert!(!event_pending(id + 1));
+        acknowledge(id);
+        assert!(event_pending(id));
+        acknowledge(id);
+        assert!(!event_pending(id));
+    }
 }
