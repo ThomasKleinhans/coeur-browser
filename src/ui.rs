@@ -1,3 +1,5 @@
+#[cfg(feature = "resource-bench")]
+mod bench;
 #[cfg(feature = "tab-smoke")]
 mod smoke;
 use crate::{
@@ -419,6 +421,10 @@ pub fn open(session: Session, start: &str) -> bool {
     #[cfg(feature = "tab-smoke")]
     if crate::is_fixture_url(start) {
         smoke::start();
+    }
+    #[cfg(feature = "resource-bench")]
+    if crate::is_fixture_url(start) {
+        bench::start();
     }
     true
 }
