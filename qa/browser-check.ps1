@@ -2,7 +2,7 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][string]$Exe,
-    [ValidateSet('Smoke', 'Benchmark')][string]$Mode = 'Smoke',
+    [ValidateSet('Smoke', 'Benchmark', 'Tabs')][string]$Mode = 'Smoke',
     [ValidateRange(1, 100)][int]$Runs = 3,
     [ValidateRange(1, 120)][int]$SettleSeconds = 5,
     [ValidateRange(1, 600)][int]$MeasureSeconds = 10
@@ -109,19 +109,48 @@ function Get-BrowserProcesses($Root, [hashtable]$Seen) {
     }
 }
 
+function Stop-BrowserProcesses($Root, [hashtable]$Seen) {
+    # Restrict fallback cleanup to verified instances of this run's processes.
+    try {
+        foreach ($entry in @(Get-BrowserProcesses $Root $Seen)) {
+            $process = Get-Process -Id $entry.Id -ErrorAction SilentlyContinue
+            if (-not $process) { continue }
+            try {
+                if ($process.StartTime.Ticks -eq $Seen[$entry.Id]) {
+                    $process.Kill()
+                    if (-not $process.WaitForExit(3000)) {
+                        Write-Warning "Cleanup timed out for PID $($entry.Id)."
+                    }
+                }
+            } catch {
+                if (-not $process.HasExited) { Write-Warning "Cleanup failed for PID $($entry.Id)." }
+            } finally {
+                $process.Dispose()
+            }
+        }
+    } catch {
+        Write-Warning 'Could not enumerate the process tree for cleanup.'
+    } finally {
+        $Root.Dispose()
+    }
+}
+
 function Receive-FixtureRequest($Listener, [string]$Token) {
-    $rendered = $false
-    for ($i = 0; $i -lt 4 -and $Listener.Pending(); $i++) {
+    $rendered = 0
+    # Chromium can open speculative connections that send no headers. Keep
+    # their total read budget below the interval between UI checkpoints.
+    $passTimer = [Diagnostics.Stopwatch]::StartNew()
+    for ($i = 0; $i -lt 4 -and $Listener.Pending() -and $passTimer.ElapsedMilliseconds -lt 100; $i++) {
         $client = $Listener.AcceptTcpClient()
         try {
-            $client.ReceiveTimeout = 500
+            $client.ReceiveTimeout = 100
             $client.SendTimeout = 500
             $stream = $client.GetStream()
             $buffer = [byte[]]::new(16384)
             $count = 0
             $timer = [Diagnostics.Stopwatch]::StartNew()
             $headers = ''
-            while ($count -lt $buffer.Length -and $timer.ElapsedMilliseconds -lt 500) {
+            while ($count -lt $buffer.Length -and $timer.ElapsedMilliseconds -lt 100) {
                 $n = $stream.Read($buffer, $count, $buffer.Length - $count)
                 if (!$n) { break }
                 $count += $n
@@ -130,13 +159,13 @@ function Receive-FixtureRequest($Listener, [string]$Token) {
             }
             if (!$headers.Contains("`r`n`r`n")) { continue }
             $request = $headers.Split("`r")[0]
-            if ($request -like "GET /$Token HTTP/*") {
+            if ($request -like "GET /$Token HTTP/*" -or $request -like "GET /$Token/second HTTP/*") {
                 $status = '200 OK'
                 $body = $fixture.Replace('__READY_PATH__', "/$Token/rendered")
             } elseif ($request -like "POST /$Token/rendered HTTP/*") {
                 $status = '204 No Content'
                 $body = ''
-                $rendered = $true
+                $rendered++
             } else {
                 $status = '404 Not Found'
                 $body = ''
@@ -156,6 +185,85 @@ function Receive-FixtureRequest($Listener, [string]$Token) {
     return $rendered
 }
 
+function Read-TabSnapshot([string]$Profile) {
+    $snapshotBytes = $null
+    try {
+        $encrypted = [IO.File]::ReadAllBytes((Join-Path $Profile 'tabs.dat'))
+        $snapshotBytes = [Security.Cryptography.ProtectedData]::Unprotect(
+            $encrypted, $null, [Security.Cryptography.DataProtectionScope]::CurrentUser)
+        [Text.Encoding]::UTF8.GetString($snapshotBytes) | ConvertFrom-Json
+    } catch {
+        throw 'Could not read the encrypted test tab snapshot.'
+    } finally {
+        if ($snapshotBytes) { [Array]::Clear($snapshotBytes, 0, $snapshotBytes.Length) }
+    }
+}
+
+function Invoke-TabScenario($Listener, $Token, $Profile) {
+    $previous = $env:RUST_BROWSER_TAB_SMOKE
+    $env:RUST_BROWSER_TAB_SMOKE = '1'
+    try {
+        foreach ($pass in 1,2) {
+            $seen = @{}
+            $watch = [Diagnostics.Stopwatch]::StartNew()
+            $samples = @{}
+            $readyPosts = 0
+            $root = Start-Process -FilePath $exePath -WorkingDirectory (Split-Path $exePath) -PassThru
+            try {
+                [void]$root.StartTime
+                while (!$root.HasExited) {
+                    $readyPosts += Receive-FixtureRequest $Listener $Token
+                    $processes = @(Get-BrowserProcesses $root $seen)
+                    $root.Refresh()
+                    $label = $root.MainWindowTitle
+                    if ($label -match '^(Ten loaded [123]|One remaining [123]|Save two|Restore verified)$') {
+                        $samples[$label] = [pscustomobject]@{
+                            Processes = $processes.Count
+                            PrivateMiB = [math]::Round(($processes | Measure-Object PrivateBytes -Sum).Sum / 1MB, 2)
+                        }
+                    }
+                    if ($watch.Elapsed.TotalSeconds -gt 45) { throw "Tab pass $pass timeout ($label)" }
+                    Start-Sleep -Milliseconds 80
+                }
+                if ($root.ExitCode -ne 0) { throw "Tab pass $pass exit $($root.ExitCode)" }
+                $end = $watch.Elapsed.TotalSeconds + 10
+                while (($remaining = @(Get-BrowserProcesses $root $seen)).Count) {
+                    if ($watch.Elapsed.TotalSeconds -gt $end) {
+                        throw "Tab pass $pass left child PIDs $($remaining.Id -join ', ')."
+                    }
+                    Start-Sleep -Milliseconds 100
+                }
+                $readyPosts += Receive-FixtureRequest $Listener $Token
+                if ($readyPosts -lt 1) { throw "Tab pass $pass did not report JavaScript readiness." }
+                $state = Read-TabSnapshot $Profile
+                if ($state.tabs[0].id -ne 1 -or $state.tabs[0].url -ne $env:RUST_BROWSER_URL -or
+                    $state.tabs[0].title -ne 'Browser smoke fixture') { throw 'First tab changed' }
+                if ($pass -eq 1) {
+                    if ($state.tabs.Count -ne 2 -or $state.active -ne 20 -or $state.tabs[1].id -ne 20 -or
+                        $state.tabs[1].url -ne "$env:RUST_BROWSER_URL#restored" -or
+                        $state.tabs[1].title -ne 'Browser smoke fixture' -or
+                        $samples.Count -ne 7 -or !$samples['Save two']) {
+                        $correctUrl = $state.tabs[1].url -eq "$env:RUST_BROWSER_URL#restored"
+                        $correctTitle = $state.tabs[1].title -eq 'Browser smoke fixture'
+                        throw "Tab test failed. Samples $($samples.Keys -join ', '), count $($state.tabs.Count), active $($state.active), second ID $($state.tabs[1].id), URL match $correctUrl, title match $correctTitle"
+                    }
+                } elseif ($state.tabs.Count -ne 1 -or $state.active -ne 1 -or !$samples['Restore verified']) {
+                    throw 'Lazy restore or last-tab close failed'
+                }
+                [pscustomobject]@{
+                    Pass = $pass
+                    Milestones = $samples
+                    ReadyPosts = $readyPosts
+                    ObservedPids = $seen.Count
+                    Remaining = 0
+                }
+            } finally {
+                Stop-BrowserProcesses $root $seen
+            }
+        }
+    } finally { $env:RUST_BROWSER_TAB_SMOKE = $previous }
+}
+
 function Invoke-BrowserCheck([int]$Run) {
     $token = [Guid]::NewGuid().ToString('N')
     $tempRoot = [IO.Path]::GetFullPath([IO.Path]::GetTempPath())
@@ -173,6 +281,7 @@ function Invoke-BrowserCheck([int]$Run) {
         $env:RUST_BROWSER_URL = "http://127.0.0.1:$port/$token"
         $clock = [Diagnostics.Stopwatch]::StartNew()
         try {
+            if ($Mode -eq 'Tabs') { return Invoke-TabScenario $listener $token $profile }
             $rootProcess = Start-Process -FilePath $exePath -WorkingDirectory (Split-Path $exePath) -PassThru
             # Cache StartTime while the process handle is live.
             [void]$rootProcess.StartTime
@@ -257,27 +366,7 @@ function Invoke-BrowserCheck([int]$Run) {
     } finally {
         $listener.Stop()
         if ($rootProcess) {
-            # Restrict fallback cleanup to verified instances of this run's processes.
-            try {
-                foreach ($entry in @(Get-BrowserProcesses $rootProcess $seen)) {
-                    $process = Get-Process -Id $entry.Id -ErrorAction SilentlyContinue
-                    if (-not $process) { continue }
-                    try {
-                        if ($process.StartTime.Ticks -eq $seen[$entry.Id]) {
-                            $process.Kill()
-                            [void]$process.WaitForExit(3000)
-                        }
-                    } catch {
-                        if (-not $process.HasExited) { Write-Warning "Cleanup failed for PID $($entry.Id)." }
-                    } finally {
-                        $process.Dispose()
-                    }
-                }
-            } catch {
-                Write-Warning "Could not enumerate the process tree for cleanup. $_"
-            } finally {
-                $rootProcess.Dispose()
-            }
+            Stop-BrowserProcesses $rootProcess $seen
         }
         $resolvedProfile = [IO.Path]::GetFullPath($profile)
         if ((Split-Path -Parent $resolvedProfile).TrimEnd('\') -eq $tempRoot.TrimEnd('\') -and
@@ -294,7 +383,7 @@ function Get-Median($Values) {
     return ($sorted[$mid - 1] + $sorted[$mid]) / 2
 }
 
-if ($Mode -eq 'Smoke') { $Runs = 1 }
+if ($Mode -ne 'Benchmark') { $Runs = 1 }
 $checks = @(for ($run = 1; $run -le $Runs; $run++) { Invoke-BrowserCheck $run })
 $summary = $null
 if ($Mode -eq 'Benchmark') {
@@ -318,8 +407,8 @@ if ($Mode -eq 'Benchmark') {
     PowerShellVersion = $PSVersionTable.PSVersion.ToString()
     CPU = $env:PROCESSOR_IDENTIFIER
     LogicalProcessors = [Environment]::ProcessorCount
-    SettleSeconds = $SettleSeconds
-    MeasureSeconds = $MeasureSeconds
+    SettleSeconds = if ($Mode -eq "Benchmark") { $SettleSeconds }
+    MeasureSeconds = if ($Mode -eq "Benchmark") { $MeasureSeconds }
     Runs = $checks
     Summary = $summary
 } | ConvertTo-Json -Depth 5

@@ -1,3 +1,7 @@
+mod controls;
+mod core;
+mod engine;
+mod storage;
 mod ui;
 
 use cef::{CefString, LogSeverity, MainArgs, Settings, sys};
@@ -69,14 +73,33 @@ fn run(args: MainArgs, sandbox: *mut u8) -> i32 {
     }
     drop(settings);
 
-    // The main thread is also the CEF UI thread. The client quits the loop
-    // when the final browser closes. Failed window creation needs no loop.
-    let opened = ui::open(&url);
-    if opened {
-        cef::run_message_loop();
-    }
+    // Load only after CEF has established exclusive profile ownership. A
+    // malformed snapshot must never be overwritten by a fallback session.
+    let outcome = run_session(&profile, &url);
     cef::shutdown();
-    i32::from(!opened)
+    if let Err(failure) = outcome {
+        storage::report_failure(matches!(failure, Failure::Window));
+        return 1;
+    }
+    0
+}
+
+enum Failure {
+    Window,
+    Snapshot,
+}
+
+fn run_session(profile: &std::path::Path, url: &str) -> Result<(), Failure> {
+    let mut session = core::Session::load(profile, url).map_err(|_| Failure::Snapshot)?;
+    if session.tabs.is_empty() {
+        session.new_tab(url.to_owned());
+    }
+    if !ui::open(session, url) {
+        return Err(Failure::Window);
+    }
+    cef::run_message_loop();
+    let session = ui::finish().ok_or(Failure::Window)?;
+    session.save(profile).map_err(|_| Failure::Snapshot)
 }
 
 #[cfg(test)]

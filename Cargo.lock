@@ -838,9 +838,13 @@ dependencies = [
 
 [[package]]
 name = "rust-browser"
-version = "0.0.1"
+version = "0.0.2"
 dependencies = [
  "cef",
+ "serde",
+ "serde_json",
+ "url",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

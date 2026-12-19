@@ -1,176 +1,430 @@
-use std::cell::Cell;
-
+#[cfg(feature = "tab-smoke")]
+mod smoke;
+use crate::{
+    controls::Controls,
+    core::{self, Command, Id, Session},
+    engine::{self, Event},
+};
 use cef::*;
+use std::{
+    cell::{Cell, RefCell},
+    collections::{HashMap, HashSet},
+};
 
-wrap_life_span_handler! {
-    struct BrowserLifetime {
-        open_browsers: Cell<usize>,
-    }
+// Only the CEF UI thread touches Views. Delegates keep IDs, never the shell.
+// Post commands and callbacks so CEF can finish dispatching before we change
+// the view hierarchy (especially important inside DoClose and button handlers).
+thread_local! {
+    static SHELL: RefCell<Option<Shell>> = const { RefCell::new(None) };
+    static EXIT: Cell<bool> = const { Cell::new(false) };
+}
 
-    impl LifeSpanHandler {
-        fn on_before_popup(
-            &self,
-            _browser: Option<&mut Browser>,
-            _frame: Option<&mut Frame>,
-            _popup_id: i32,
-            _target_url: Option<&CefString>,
-            _target_frame_name: Option<&CefString>,
-            _target_disposition: WindowOpenDisposition,
-            _user_gesture: i32,
-            _popup_features: Option<&PopupFeatures>,
-            _window_info: Option<&mut WindowInfo>,
-            _client: Option<&mut Option<Client>>,
-            _settings: Option<&mut BrowserSettings>,
-            _extra_info: Option<&mut Option<DictionaryValue>>,
-            _no_javascript_access: Option<&mut i32>,
-        ) -> i32 {
-            // The prototype has one content view. Never create page-requested
-            // auxiliary windows or replace the active navigation.
-            1
-        }
+enum Message {
+    Command(Command),
+    Browser(Id, Event),
+    Shutdown,
+    Destroyed,
+}
 
-        fn on_after_created(&self, _browser: Option<&mut Browser>) {
-            self.open_browsers.set(self.open_browsers.get().saturating_add(1));
-        }
-
-        fn on_before_close(&self, _browser: Option<&mut Browser>) {
-            let remaining = self.open_browsers.get().saturating_sub(1);
-            self.open_browsers.set(remaining);
-            if remaining == 0 {
-                quit_message_loop();
+wrap_task! {
+    struct Dispatch { message: std::rc::Rc<RefCell<Option<Message>>> }
+    impl Task {
+        fn execute(&self) {
+            if let Some(message) = self.message.take() {
+                SHELL.with_borrow_mut(|slot| {
+                    if let Some(shell) = slot {
+                        shell.handle(message);
+                    }
+                });
             }
         }
     }
 }
 
-wrap_client! {
-    struct BrowserClient {
-        lifetime: LifeSpanHandler,
-    }
+fn post(message: Message) {
+    let payload = std::rc::Rc::new(RefCell::new(Some(message)));
+    post_task(ThreadId::UI, Some(&mut Dispatch::new(payload)));
+}
 
-    impl Client {
-        fn life_span_handler(&self) -> Option<LifeSpanHandler> {
-            Some(self.lifetime.clone())
-        }
-    }
+pub fn command(cmd: Command) {
+    post(Message::Command(cmd));
+}
+pub fn event(id: Id, event: Event) {
+    post(Message::Browser(id, event));
 }
 
 wrap_browser_view_delegate! {
-    struct ChromeView {}
-
+    struct Page {}
     impl ViewDelegate {}
-
     impl BrowserViewDelegate {
-        fn browser_runtime_style(&self) -> RuntimeStyle {
-            RuntimeStyle::CHROME
-        }
-
-        fn chrome_toolbar_type(&self, _browser_view: Option<&mut BrowserView>) -> ChromeToolbarType {
-            ChromeToolbarType::NORMAL
-        }
+        fn browser_runtime_style(&self) -> RuntimeStyle { RuntimeStyle::ALLOY }
     }
 }
 
 wrap_window_delegate! {
-    struct BrowserWindow {
-        browser_view: BrowserView,
-    }
-
+    struct FrameDelegate {}
     impl ViewDelegate {
         fn preferred_size(&self, _view: Option<&mut View>) -> Size {
             Size { width: 1100, height: 760 }
         }
-
         fn minimum_size(&self, _view: Option<&mut View>) -> Size {
-            Size { width: 480, height: 320 }
+            Size { width: 850, height: 360 }
         }
     }
-
     impl PanelDelegate {}
-
     impl WindowDelegate {
-        fn window_runtime_style(&self) -> RuntimeStyle {
-            RuntimeStyle::CHROME
+        fn window_runtime_style(&self) -> RuntimeStyle { RuntimeStyle::ALLOY }
+        fn can_resize(&self, _window: Option<&mut Window>) -> i32 { 1 }
+        fn can_maximize(&self, _window: Option<&mut Window>) -> i32 { 1 }
+        fn can_minimize(&self, _window: Option<&mut Window>) -> i32 { 1 }
+        fn on_accelerator(&self, _window: Option<&mut Window>, id:i32) -> i32 {
+            crate::controls::accelerator(id)
         }
-
-        fn can_resize(&self, _window: Option<&mut Window>) -> i32 {
-            1
-        }
-
-        fn can_maximize(&self, _window: Option<&mut Window>) -> i32 {
-            1
-        }
-
-        fn can_minimize(&self, _window: Option<&mut Window>) -> i32 {
-            1
-        }
-
-        fn on_window_created(&self, window: Option<&mut Window>) {
-            if let Some(window) = window {
-                let mut view = View::from(&self.browser_view);
-                // Attaching the view creates the browser and initializes the
-                // Chrome toolbar for this window.
-                let settings = BoxLayoutSettings { cross_axis_alignment: AxisAlignment::STRETCH, ..Default::default() };
-                if let Some(layout) = window.set_to_box_layout(Some(&settings)) {
-                    window.add_child_view(Some(&mut view));
-                    layout.set_flex_for_view(Some(&mut view), 1);
-                    if let Some(mut toolbar) = self.browser_view.chrome_toolbar() {
-                        window.add_child_view_at(Some(&mut toolbar), 0);
-                        toolbar.set_visible(1);
-                    }
-                    window.layout();
-                }
-            }
-        }
-
         fn can_close(&self, _window: Option<&mut Window>) -> i32 {
-            if let Some(host) = self.browser_view.browser().and_then(|browser| browser.host()) {
-                return host.try_close_browser();
-            }
-            1
+            if EXIT.get() { return 1; }
+            post(Message::Shutdown);
+            0
+        }
+        fn on_window_destroyed(&self, _window: Option<&mut Window>) {
+            post(Message::Destroyed);
         }
     }
 }
 
-/// Creates the prototype window on the CEF UI thread after initialization.
-pub(super) fn open(url: &str) -> bool {
-    let mut client = BrowserClient::new(BrowserLifetime::new(Cell::new(0)));
-    let mut view_delegate = ChromeView::new();
-    let Some(browser_view) = browser_view_create(
-        Some(&mut client),
-        Some(&CefString::from(url)),
-        Some(&BrowserSettings::default()),
-        None,
-        None,
-        Some(&mut view_delegate),
-    ) else {
-        return false;
-    };
+struct Live {
+    view: BrowserView,
+    loading: bool,
+    back: bool,
+    forward: bool,
+    notice: String,
+}
 
-    let mut window_delegate = BrowserWindow::new(browser_view.clone());
-    let Some(window) = window_create_top_level(Some(&mut window_delegate)) else {
-        return false;
-    };
+struct Shell {
+    window: Window,
+    layout: BoxLayout,
+    controls: Controls,
+    session: Session,
+    start: String,
+    live: HashMap<Id, Live>,
+    retiring: HashSet<Id>,
+    pending_selection: Option<Id>,
+    shutdown_request: Option<Id>,
+    destroyed: bool,
+    error: String,
+}
 
-    if browser_view.browser().is_none() {
-        window.close();
-        return false;
+impl Shell {
+    fn show(&mut self) {
+        let id = self.session.active;
+        self.pending_selection = self.retiring.contains(&id).then_some(id);
+        self.error.clear();
+        if !self.live.contains_key(&id) && !self.retiring.contains(&id) {
+            let url = &self.session.active().url;
+            let view = browser_view_create(
+                Some(&mut engine::client(id)),
+                Some(&CefString::from(url.as_str())),
+                Some(&BrowserSettings::default()),
+                None,
+                None,
+                Some(&mut Page::new()),
+            );
+            if let Some(view) = view {
+                let mut child = View::from(&view);
+                self.window.add_child_view_at(Some(&mut child), 2);
+                if view.browser().is_some() {
+                    self.layout.set_flex_for_view(Some(&mut child), 1);
+                    self.live.insert(
+                        id,
+                        Live {
+                            view,
+                            loading: true,
+                            back: false,
+                            forward: false,
+                            notice: String::new(),
+                        },
+                    );
+                } else {
+                    self.window.remove_child_view(Some(&mut child));
+                }
+            }
+        }
+        for (&key, page) in &self.live {
+            View::from(&page.view).set_visible(i32::from(key == id));
+        }
+        self.window.layout();
+        if let Some(page) = self.live.get(&id) {
+            View::from(&page.view).request_focus();
+        } else {
+            self.error = if self.retiring.contains(&id) {
+                "Waiting for the previous view to close"
+            } else {
+                "Could not create page. Reload to retry."
+            }
+            .into();
+        }
+        self.paint();
     }
 
-    // Never present a browsing surface without trusted address controls.
-    if window.child_view_count() != 2
-        || !browser_view
-            .chrome_toolbar()
-            .is_some_and(|bar| bar.is_visible() != 0 && bar.bounds().height > 0)
-    {
-        window.close();
-        // Browser creation succeeded. Pump through OnBeforeClose even on failure.
-        run_message_loop();
-        return false;
+    fn paint(&self) {
+        let tab = self.session.active();
+        let tabs: Vec<_> = self
+            .session
+            .tabs
+            .iter()
+            .map(|t| (t.id, t.title.clone()))
+            .collect();
+        let page = self.live.get(&tab.id);
+        let mut status = page.map_or("", |p| p.notice.as_str());
+        if !self.error.is_empty() {
+            status = &self.error;
+        }
+        self.controls.update(
+            &tabs,
+            tab.id,
+            &tab.url,
+            status,
+            page.is_some_and(|p| p.loading),
+            page.is_some_and(|p| p.back),
+            page.is_some_and(|p| p.forward),
+        );
+        self.window.layout();
     }
+
+    fn handle(&mut self, msg: Message) {
+        match msg {
+            Message::Destroyed => self.destroyed = true,
+            Message::Browser(id, Event::Closed) => {
+                self.retiring.remove(&id);
+                if self.live.remove(&id).is_some() && !EXIT.get() {
+                    self.error = "Page closed. Reload to retry.".into();
+                    self.paint();
+                }
+                if !EXIT.get()
+                    && id == self.session.active
+                    && !self.live.contains_key(&id)
+                    && self.pending_selection == Some(id)
+                    && self.shutdown_request.is_none()
+                {
+                    self.show();
+                }
+            }
+            _ if EXIT.get() => return,
+            Message::Shutdown => {
+                self.shutdown();
+            }
+            Message::Command(cmd) => {
+                // A cancelled beforeunload leaves the page open. A subsequent
+                // user command abandons that pending window-close request.
+                if self.shutdown_request.is_some() {
+                    self.shutdown_request = None;
+                    self.show();
+                }
+                self.apply(cmd);
+            }
+            Message::Browser(id, Event::Ready) => {
+                if self.live.contains_key(&id) {
+                    let shutdown = self.shutdown_request == Some(id);
+                    self.detach(id);
+                    if shutdown || self.session.tabs.len() == 1 {
+                        self.shutdown();
+                    } else {
+                        self.session.close(id);
+                        self.show();
+                    }
+                }
+            }
+            Message::Browser(id, ev) => self.receive(id, ev),
+        }
+        if self.destroyed && self.retiring.is_empty() && self.live.is_empty() {
+            quit_message_loop();
+        }
+    }
+
+    fn shutdown(&mut self) {
+        // A Ready callback authorizes tearing down just this view. Do not
+        // ask the same host to close twice after intercepting DoClose.
+        self.pending_selection = None;
+        // Keep the selected page available if another tab vetoes shutdown.
+        let candidate = self
+            .live
+            .iter()
+            .find(|(id, _)| **id != self.session.active)
+            .or_else(|| self.live.iter().next());
+        if let Some((&id, page)) = candidate {
+            self.shutdown_request = Some(id);
+            if let Some(host) = page.view.browser().and_then(|b| b.host()) {
+                host.close_browser(0);
+                return;
+            }
+            self.live.remove(&id);
+            self.shutdown();
+            return;
+        }
+        EXIT.set(true);
+        self.window.close();
+    }
+
+    fn detach(&mut self, id: Id) {
+        self.shutdown_request = None;
+        if let Some(page) = self.live.remove(&id) {
+            self.retiring.insert(id);
+            self.window
+                .remove_child_view(Some(&mut View::from(&page.view)));
+        }
+    }
+
+    fn apply(&mut self, cmd: Command) {
+        use Command::*;
+        let id = self.session.active;
+        let browser = self.live.get(&id).and_then(|page| page.view.browser());
+        match cmd {
+            New => {
+                self.session.new_tab(self.start.clone());
+                self.show();
+                self.controls.focus();
+            }
+            Select(key) => {
+                if self.session.select(key) {
+                    self.show();
+                }
+            }
+            Next | Previous => {
+                self.session.cycle(if matches!(cmd, Next) { 1 } else { -1 });
+                self.show();
+            }
+            Reopen => {
+                if self.session.reopen().is_some() {
+                    self.show();
+                }
+            }
+            Close if self.session.tabs.len() == 1 => self.window.close(),
+            Close => {
+                if let Some(host) = browser.and_then(|b| b.host()) {
+                    self.shutdown_request = None;
+                    host.close_browser(0);
+                } else {
+                    self.session.close(id);
+                    self.show();
+                }
+            }
+            Focus => self.controls.focus(),
+            Go(input) => match core::resolve(&input) {
+                Ok(url) => {
+                    self.error.clear();
+                    if let Some(frame) = browser.and_then(|b| b.main_frame()) {
+                        frame.load_url(Some(&CefString::from(url.as_str())));
+                        if let Some(page) = self.live.get(&id) {
+                            View::from(&page.view).request_focus();
+                        }
+                    } else if let Some(tab) = self.session.tabs.iter_mut().find(|t| t.id == id) {
+                        tab.url = url;
+                        self.show();
+                    }
+                }
+                Err(error) => {
+                    self.error = error;
+                    self.paint();
+                }
+            },
+            Reload if browser.is_none() => self.show(),
+            Back | Forward | Reload | Stop => {
+                if let Some(b) = browser {
+                    match cmd {
+                        Back => b.go_back(),
+                        Forward => b.go_forward(),
+                        Reload => b.reload(),
+                        _ => b.stop_load(),
+                    }
+                }
+            }
+        }
+    }
+
+    fn receive(&mut self, id: Id, ev: Event) {
+        let Some(page) = self.live.get_mut(&id) else {
+            return;
+        };
+        let Some(tab) = self.session.tabs.iter_mut().find(|t| t.id == id) else {
+            return;
+        };
+        match ev {
+            Event::Popup(url) if self.shutdown_request.is_none() && core::safe_url(&url) => {
+                self.session.new_tab(url);
+                self.show();
+                return;
+            }
+            Event::Title(title) => {
+                tab.title = title
+                    .chars()
+                    .filter(|c| !c.is_control())
+                    .take(256)
+                    .collect()
+            }
+            Event::Address(url) if core::safe_url(&url) => tab.url = url,
+            Event::Loading(loading, back, forward) => {
+                if loading {
+                    page.notice.clear();
+                    if self.session.active == id {
+                        self.error.clear();
+                    }
+                }
+                page.loading = loading;
+                page.back = back;
+                page.forward = forward;
+            }
+            Event::Error(error) => page.notice = error,
+            Event::Crashed => {
+                page.loading = false;
+                page.notice = "Renderer stopped. Reload to recover.".into();
+            }
+            _ => return,
+        }
+        self.paint();
+    }
+}
+
+pub fn open(session: Session, start: &str) -> bool {
+    let Some(window) = window_create_top_level(Some(&mut FrameDelegate::new())) else {
+        return false;
+    };
+    let settings = BoxLayoutSettings {
+        cross_axis_alignment: AxisAlignment::STRETCH,
+        ..Default::default()
+    };
+    let Some((layout, controls)) = window
+        .set_to_box_layout(Some(&settings))
+        .zip(Controls::install(&window))
+    else {
+        EXIT.set(true);
+        window.close();
+        return false;
+    };
     window.set_title(Some(&CefString::from("Rust Browser")));
-    browser_view.set_prefer_accelerators(1);
-    window.show();
-    View::from(&browser_view).request_focus();
+    let mut shell = Shell {
+        window,
+        layout,
+        controls,
+        session,
+        start: start.to_owned(),
+        live: HashMap::new(),
+        retiring: HashSet::new(),
+        pending_selection: None,
+        shutdown_request: None,
+        destroyed: false,
+        error: String::new(),
+    };
+    shell.show();
+    shell.window.show();
+    SHELL.with_borrow_mut(|slot| *slot = Some(shell));
+    #[cfg(feature = "tab-smoke")]
+    if crate::is_fixture_url(start) {
+        smoke::start();
+    }
     true
+}
+
+pub fn finish() -> Option<Session> {
+    SHELL
+        .with_borrow_mut(Option::take)
+        .map(|shell| shell.session)
 }

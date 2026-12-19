@@ -1,0 +1,389 @@
+use serde::{Deserialize, Serialize};
+use std::collections::{HashSet, VecDeque};
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, Read, Write};
+use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
+use url::Url;
+
+pub type Id = u64;
+
+#[derive(Debug)]
+pub enum Command {
+    New,
+    Select(Id),
+    Close,
+    Reopen,
+    Next,
+    Previous,
+    Back,
+    Forward,
+    Reload,
+    Stop,
+    Focus,
+    Go(String),
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct Tab {
+    pub id: Id,
+    pub url: String,
+    pub title: String,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct Session {
+    pub tabs: Vec<Tab>,
+    /// The empty session uses 0 to represent the absence of an active tab.
+    pub active: Id,
+    next_id: Id,
+    #[serde(skip)]
+    closed: VecDeque<(usize, Tab)>,
+}
+
+const SESSION_FILE: &str = "tabs.dat";
+const MAX_SESSION_BYTES: u64 = 8 * 1024 * 1024;
+const MAX_RECENTLY_CLOSED: usize = 32;
+const DEFAULT_SEARCH: &str = "https://duckduckgo.com/?q={query}";
+static TEMP_FILE_SEQUENCE: AtomicU64 = AtomicU64::new(0);
+
+impl Session {
+    pub fn fresh(start: &str) -> Self {
+        let mut session = Self {
+            tabs: Vec::new(),
+            active: 0,
+            next_id: 1,
+            closed: VecDeque::new(),
+        };
+        session.new_tab(start.to_owned());
+        session
+    }
+
+    pub fn load(dir: &Path, start: &str) -> Result<Self, String> {
+        let file = match File::open(dir.join(SESSION_FILE)) {
+            Ok(file) => file,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Self::fresh(start)),
+            Err(error) => return Err(format!("Could not open session ({:?})", error.kind())),
+        };
+        let mut bytes = Vec::new();
+        file.take(MAX_SESSION_BYTES + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|error| format!("Could not read session ({:?})", error.kind()))?;
+        if bytes.len() as u64 > MAX_SESSION_BYTES {
+            return Err("Session exceeds the storage size limit".to_owned());
+        }
+        let bytes = crate::storage::unprotect(&bytes)?;
+        let session: Self =
+            serde_json::from_slice(&bytes).map_err(|_| "Session data is unreadable".to_owned())?;
+        if !session.valid() {
+            return Err("Session contains invalid tab data".to_owned());
+        }
+        Ok(session)
+    }
+
+    pub fn save(&self, dir: &Path) -> Result<(), String> {
+        if !self.valid() {
+            return Err("Session contains invalid tab data".to_owned());
+        }
+        let bytes = serde_json::to_vec(self).map_err(|_| "Could not encode session".to_owned())?;
+        if bytes.len() as u64 > MAX_SESSION_BYTES {
+            return Err("Session exceeds the storage size limit".to_owned());
+        }
+        let bytes = crate::storage::protect(&bytes)?;
+        if bytes.len() as u64 > MAX_SESSION_BYTES {
+            return Err("Protected session exceeds the storage size limit".to_owned());
+        }
+        let (temp, mut file) = loop {
+            let sequence = TEMP_FILE_SEQUENCE.fetch_add(1, Ordering::Relaxed);
+            let temp = dir.join(format!(".tabs-{}-{sequence}.tmp", std::process::id()));
+            match OpenOptions::new().write(true).create_new(true).open(&temp) {
+                Ok(file) => break (temp, file),
+                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
+                Err(error) => return Err(format!("Could not write session ({:?})", error.kind())),
+            }
+        };
+        let written = file.write_all(&bytes).and_then(|()| file.sync_all());
+        drop(file);
+        let committed = written.and_then(|()| fs::rename(&temp, dir.join(SESSION_FILE)));
+        if let Err(error) = committed {
+            let _ = fs::remove_file(temp);
+            return Err(format!("Could not save session ({:?})", error.kind()));
+        }
+        Ok(())
+    }
+
+    fn valid(&self) -> bool {
+        let mut ids = HashSet::with_capacity(self.tabs.len());
+        self.next_id > 0
+            && self.next_id <= u64::MAX / 2
+            && self.tabs.iter().all(|tab| {
+                tab.id > 0 && tab.id < self.next_id && ids.insert(tab.id) && safe_url(&tab.url)
+            })
+            && if self.tabs.is_empty() {
+                self.active == 0
+            } else {
+                ids.contains(&self.active)
+            }
+    }
+
+    pub fn new_tab(&mut self, url: String) -> Id {
+        let id = self.next_id;
+        self.next_id += 1;
+        self.tabs.push(Tab {
+            id,
+            url,
+            title: String::new(),
+        });
+        self.active = id;
+        id
+    }
+
+    pub fn select(&mut self, id: Id) -> bool {
+        if self.tabs.iter().any(|tab| tab.id == id) {
+            self.active = id;
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn close(&mut self, id: Id) {
+        let Some(index) = self.tabs.iter().position(|tab| tab.id == id) else {
+            return;
+        };
+        self.closed.push_back((index, self.tabs.remove(index)));
+        if self.closed.len() > MAX_RECENTLY_CLOSED {
+            self.closed.pop_front();
+        }
+        if self.active == id {
+            self.active = self
+                .tabs
+                .get(index)
+                .or_else(|| self.tabs.last())
+                .map_or(0, |tab| tab.id);
+        }
+    }
+
+    pub fn reopen(&mut self) -> Option<Id> {
+        let (index, tab) = self.closed.pop_back()?;
+        self.active = tab.id;
+        self.tabs.insert(index.min(self.tabs.len()), tab);
+        Some(self.active)
+    }
+
+    pub fn cycle(&mut self, delta: isize) {
+        if let Some(index) = self.tabs.iter().position(|tab| tab.id == self.active) {
+            let count = self.tabs.len() as isize;
+            let position = (index as isize + delta.rem_euclid(count)).rem_euclid(count);
+            self.active = self.tabs[position as usize].id;
+        }
+    }
+
+    /// The caller must handle an empty session before requesting its active tab.
+    pub fn active(&self) -> &Tab {
+        self.tabs
+            .iter()
+            .find(|tab| tab.id == self.active)
+            .expect("non-empty session has an active tab")
+    }
+}
+
+fn parse_web_url(value: &str) -> Option<Url> {
+    if value.contains(['\\', ' ']) || value.chars().any(char::is_control) {
+        return None;
+    }
+    let (scheme, address) = value.split_once("://")?;
+    if !(scheme.eq_ignore_ascii_case("https") || scheme.eq_ignore_ascii_case("http")) {
+        return None;
+    }
+    let authority = address.split(['/', '?', '#']).next()?;
+    if authority.is_empty() || authority.contains('@') {
+        return None;
+    }
+    let url = Url::parse(value).ok()?;
+    (url.host().is_some() && url.username().is_empty() && url.password().is_none()).then_some(url)
+}
+
+pub fn safe_url(value: &str) -> bool {
+    parse_web_url(value).is_some()
+}
+
+pub fn resolve(input: &str) -> Result<String, String> {
+    resolve_with_search(input, || match std::env::var("RUST_BROWSER_SEARCH") {
+        Ok(template) => Ok(template),
+        Err(std::env::VarError::NotPresent) => Ok(DEFAULT_SEARCH.to_owned()),
+        Err(_) => Err("Search URL is unreadable".to_owned()),
+    })
+}
+
+fn resolve_with_search(
+    input: &str,
+    search_template: impl FnOnce() -> Result<String, String>,
+) -> Result<String, String> {
+    let value = input.trim();
+    if value.is_empty() || input.chars().any(char::is_control) {
+        return Err("Enter a web address or search term".to_owned());
+    }
+    if let Some(url) = parse_web_url(value) {
+        return Ok(url.into());
+    }
+    if !value.chars().any(char::is_whitespace) {
+        let authority = value.split(['/', '?', '#']).next().unwrap_or_default();
+        let host = authority
+            .rsplit_once(':')
+            .map_or(authority, |(host, _)| host);
+        if (host.contains('.') || host.eq_ignore_ascii_case("localhost"))
+            && let Some(url) = parse_web_url(&format!("https://{value}"))
+        {
+            return Ok(url.into());
+        }
+    }
+    let first_word = value.split_whitespace().next().unwrap_or_default();
+    if value.starts_with(['/', '\\']) || first_word.contains([':', '\\']) {
+        return Err("Only HTTP and HTTPS web addresses are supported".to_owned());
+    }
+    let template = search_template()?;
+    let Some((before, after)) = template.split_once("{query}") else {
+        return Err("Search URL must include a {query} placeholder".to_owned());
+    };
+    if !before.contains('?') || before.contains('#') || after.contains("{query}") {
+        return Err("Search URL must contain one {query} placeholder in its query".to_owned());
+    }
+    let encoded = url::form_urlencoded::byte_serialize(value.as_bytes()).collect::<String>();
+    let target = format!("{before}{encoded}{after}");
+    let url = parse_web_url(&target)
+        .filter(|url| url.scheme() == "https")
+        .ok_or_else(|| "Search URL must use HTTPS".to_owned())?;
+    Ok(url.into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const START: &str = "https://example.com/";
+
+    #[test]
+    fn tab_transitions_and_last_tab() {
+        let mut session = Session::fresh(START);
+        let first = session.active;
+        let second = session.new_tab("https://www.iana.org/".to_owned());
+        let third = session.new_tab(START.to_owned());
+        assert_eq!(session.active().id, third);
+        session.cycle(1);
+        assert_eq!(session.active, first);
+        session.cycle(-1);
+        assert_eq!(session.active, third);
+        assert!(!session.select(0));
+        assert!(session.select(second));
+        session.close(first);
+        assert_eq!(session.active, second);
+        session.close(second);
+        assert_eq!(session.active, third);
+        session.close(third);
+        assert_eq!(session.active, 0);
+        assert!(session.tabs.is_empty());
+        session.cycle(1);
+        assert_eq!(session.reopen(), Some(third));
+        assert_eq!(session.reopen(), Some(second));
+        assert_eq!(session.reopen(), Some(first));
+        assert_eq!(session.reopen(), None);
+        assert_eq!(
+            session.tabs.iter().map(|tab| tab.id).collect::<Vec<_>>(),
+            [first, second, third]
+        );
+    }
+
+    #[test]
+    fn session_round_trip_updates_atomically_and_rejects_bad_state() {
+        let dir = std::env::temp_dir().join(format!(
+            "rust-browser-unit-{}-{}",
+            std::process::id(),
+            TEMP_FILE_SEQUENCE.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::create_dir(&dir).unwrap();
+        struct TempDir(std::path::PathBuf);
+        impl Drop for TempDir {
+            fn drop(&mut self) {
+                let _ = fs::remove_dir_all(&self.0);
+            }
+        }
+        let dir = TempDir(dir);
+        let mut session = Session::load(&dir.0, START).unwrap();
+        let first = session.active;
+        session.new_tab("https://www.iana.org/?q=synthetic-secret".to_owned());
+        session.save(&dir.0).unwrap();
+        session.tabs[0].title = "Title with é".to_owned();
+        session.select(first);
+        session.save(&dir.0).unwrap();
+        let mut restored = Session::load(&dir.0, START).unwrap();
+        assert_eq!(restored.tabs, session.tabs);
+        assert_eq!(restored.active, first);
+        assert_eq!(restored.new_tab(START.to_owned()), 3);
+        let path = dir.0.join(SESSION_FILE);
+        let original = fs::read(&path).unwrap();
+        let marker = b"synthetic-secret";
+        assert!(!original.windows(marker.len()).any(|part| part == marker));
+        let mut tampered = original.clone();
+        *tampered.last_mut().unwrap() ^= 1;
+        let invalid = crate::storage::protect(
+            br#"{"tabs":[{"id":1,"title":"","url":"file:///test"}],"active":1,"next_id":2}"#,
+        )
+        .unwrap();
+        for bad in [tampered, original[..original.len() / 2].to_vec(), invalid] {
+            fs::write(&path, &bad).unwrap();
+            assert!(Session::load(&dir.0, START).is_err());
+            assert_eq!(fs::read(&path).unwrap(), bad);
+        }
+    }
+
+    #[test]
+    fn resolves_web_addresses_and_escapes_search_queries() {
+        let configured = || Ok("https://search.example/?query={query}&fixed=1".to_owned());
+        assert_eq!(
+            resolve_with_search("example.org", configured).unwrap(),
+            "https://example.org/"
+        );
+        assert_eq!(
+            resolve_with_search("http://127.0.0.1:8000/test", configured).unwrap(),
+            "http://127.0.0.1:8000/test"
+        );
+        assert_eq!(
+            resolve_with_search("a & b", configured).unwrap(),
+            "https://search.example/?query=a+%26+b&fixed=1"
+        );
+        for blocked in [
+            "javascript:alert(1)",
+            "file:///C:/",
+            "C:\\Windows",
+            "data:text/html,hi",
+            "https://user:pass@example.org",
+            "https://@example.org",
+            "https:///example.org",
+            "https://exam\nple.org",
+        ] {
+            assert!(
+                resolve_with_search(blocked, configured).is_err(),
+                "{blocked:?}"
+            );
+        }
+        assert!(
+            resolve_with_search("search words", || Ok(
+                "http://example.org/?q={query}".to_owned()
+            ))
+            .is_err()
+        );
+        assert!(
+            resolve_with_search("search words", || Ok(
+                "https://{query}.example.org/".to_owned()
+            ))
+            .is_err()
+        );
+        assert!(
+            resolve_with_search("example.org", || Err(
+                "Invalid search configuration".to_owned()
+            ))
+            .is_ok()
+        );
+    }
+}
