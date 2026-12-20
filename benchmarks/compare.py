@@ -20,6 +20,8 @@ from urllib.parse import parse_qs, urlsplit
 
 import psutil
 
+from matched_probe import DISCARDED, FIXTURES, STATES, StateProbe, launch_firefox
+
 MIB = 1024 * 1024
 ROOT = Path(__file__).resolve().parents[1]
 PROGRAMS = {
@@ -120,12 +122,16 @@ class Fixture(BaseHTTPRequestHandler):
 
     def do_GET(self):
         path = urlsplit(self.path)
+        if self.server.probe and self.server.probe.get(self):
+            return
         if path.path == "/workload":
             self.send(200, self.server.fixture)
         else:
             self.send(404)
 
     def do_POST(self):
+        if self.server.probe and self.server.probe.post(self):
+            return
         path = urlsplit(self.path)
         tab = parse_qs(path.query).get("tab", [""])[0]
         if path.path != "/ready" or tab not in self.server.expected:
@@ -267,7 +273,8 @@ class ProcessTree:
 def launch_args(browser, exe, profile, urls, managed, keep_interactive):
     env = os.environ.copy()
     for key in ("RUST_BROWSER_PROFILE", "RUST_BROWSER_URL", "RUST_BROWSER_BENCH",
-                "RUST_BROWSER_MANAGED", "RUST_BROWSER_TAB_SMOKE", "RUST_BROWSER_KEEP_INTERACTIVE"):
+                "RUST_BROWSER_MANAGED", "RUST_BROWSER_TAB_SMOKE", "RUST_BROWSER_KEEP_INTERACTIVE",
+                "RUST_BROWSER_STATE_PROBE"):
         env.pop(key, None)
     if browser == "rust":
         env.update(
@@ -291,13 +298,24 @@ def launch_args(browser, exe, profile, urls, managed, keep_interactive):
 def run_trial(args, exe, server):
     # Do not let an uncertain process-tree exit trigger recursive deletion.
     path = Path(tempfile.mkdtemp(prefix=f"rust-browser-bench-{args.browser}-")).resolve()
-    base_url = f"http://127.0.0.1:{server.server_port}/workload"
+    origin = f"http://127.0.0.1:{server.server_port}"
+    base_url = origin + "/workload"
     urls = [f"{base_url}?tab={i}" for i in range(1, args.tabs + 1)]
     with server.ready_lock:
         server.ready.clear()
+        server.probe = StateProbe() if args.matched else None
+        probe = server.probe
     cmd, env = launch_args(args.browser, exe, path, urls, args.managed, args.keep_interactive)
     start = time.monotonic()
-    tree = ProcessTree(psutil.Popen(cmd, cwd=exe.parent, env=env), exe, path)
+    driver = None
+    if args.matched and args.browser == "firefox":
+        driver = launch_firefox(exe, args.geckodriver, path, origin, probe.token)
+        process = psutil.Process(driver.capabilities["moz:processID"])
+    else:
+        if args.matched:
+            env["RUST_BROWSER_STATE_PROBE"] = "1"
+        process = psutil.Popen(cmd, cwd=exe.parent, env=env)
+    tree = ProcessTree(process, exe, path)
     samples = []
     window_time = None
     ready_time = None
@@ -337,7 +355,19 @@ def run_trial(args, exe, server):
                 prefix = "Managed ready "
                 if title.startswith(prefix) and title[len(prefix):].isdigit():
                     restore_ms = int(title[len(prefix):])
-            if ready_time is not None and (not args.managed or restore_ms is not None):
+            probes_ready = True
+            if probe is not None:
+                with server.ready_lock:
+                    firefox = probe.firefox_result
+                    if firefox is not None:
+                        if firefox.get("error"):
+                            raise RuntimeError(firefox["error"])
+                        if firefox.get("discarded") != DISCARDED:
+                            raise RuntimeError("Unexpected Firefox discarded tabs")
+                        restore_ms = firefox["restore_ms"]
+                    probe.drained = restore_ms is not None
+                    probes_ready = STATES == probe.samples.keys()
+            if ready_time is not None and probes_ready and (not args.managed or restore_ms is not None):
                 managed_time = time.monotonic() - start
                 break
             sample = tree.sample(start)
@@ -351,7 +381,8 @@ def run_trial(args, exe, server):
             with server.ready_lock:
                 ready_count = len(server.ready)
             raise RuntimeError(f"Readiness timeout ({ready_count}/{args.tabs} tabs, "
-                               f"window observed {window_time is not None})")
+                               f"window observed {window_time is not None}, restore {restore_ms}, "
+                               f"state samples {list(probe.samples) if probe else []})")
         deadline = managed_time + args.settle + args.seconds
         while True:
             sample = tree.sample(start)
@@ -373,6 +404,8 @@ def run_trial(args, exe, server):
         if forced:
             raise RuntimeError(f"Browser did not exit after WM_CLOSE ({forced})")
     finally:
+        if driver is not None:
+            driver.quit()
         remaining = tree.kill_remaining()
         if remaining:
             raise RuntimeError(f"Benchmark cleanup left PIDs {remaining}")
@@ -388,7 +421,11 @@ def run_trial(args, exe, server):
         window_seconds=window_time, fixture_ready_seconds=ready_time,
         client_size=client_size, restore_ms=restore_ms,
         workload_ready_seconds=managed_time, close_seconds=close_time,
-        forced_cleanup_pids=forced, samples=samples, **summarize(samples),
+        forced_cleanup_pids=forced, samples=samples,
+        **({"discarded": DISCARDED, "restored_state": {
+            f"{tab}-{stage}": state for (tab, stage), state in sorted(probe.samples.items())
+        }, "probe_document_loads": probe.visits} if probe is not None else {}),
+        **summarize(samples),
     )
 
 
@@ -433,6 +470,9 @@ def parse_args():
     parser.add_argument("--seconds", type=float, default=5)
     parser.add_argument("--timeout", type=float, default=120)
     parser.add_argument("--managed", action="store_true")
+    parser.add_argument("--matched", action="store_true",
+                        help="Measure the same 35 discarded tabs in Firefox and Rust")
+    parser.add_argument("--geckodriver", type=Path, help="Local GeckoDriver for matched Firefox")
     parser.add_argument("--keep-interactive", action="store_true",
                         help="Keep editor and motion tabs live in the mixed Rust workload")
     parser.add_argument("--fixture", type=Path, help="Local fixture HTML implementing /ready")
@@ -443,7 +483,16 @@ def parse_args():
         parser.error("Use positive runs, measurement duration and timeout, and a nonnegative settle.")
     if min(args.window) < 1:
         parser.error("Window dimensions must be positive.")
-    if args.managed and (args.browser != "rust" or args.tabs == 1):
+    if args.matched:
+        if args.browser not in ("rust", "firefox") or args.tabs != 50 or args.fixture is not None:
+            parser.error("--matched requires 50 Rust or Firefox tabs and selects its own fixture.")
+        if args.browser == "firefox" and not (args.geckodriver and args.geckodriver.is_file()):
+            parser.error("Pass the local executable via --geckodriver for matched Firefox.")
+        if args.geckodriver:
+            args.geckodriver = args.geckodriver.resolve()
+        args.managed = args.keep_interactive = True
+        args.fixture = Path(__file__).with_name("mixed.html")
+    if args.managed and not args.matched and (args.browser != "rust" or args.tabs == 1):
         parser.error("--managed needs a Rust Browser run with more than one tab.")
     if args.keep_interactive and (not args.managed or not args.fixture
                                   or args.fixture.name != "mixed.html"):
@@ -462,11 +511,13 @@ def main():
     exe = (args.exe or default_exe).resolve(strict=True)
     fixture_path = args.fixture or Path(__file__).with_name("fixture.html")
     fixture = fixture_path.read_bytes()
+    if args.matched:
+        fixture += b"\n<script>\n" + (FIXTURES / "state.js").read_bytes() + b"\n</script>\n"
     result = dict(
         browser=args.browser, exe=exe.name, exe_sha256=sha256(exe),
         fixture_sha256=hashlib.sha256(fixture).hexdigest(),
         exe_version=binary_version(exe),
-        tabs=args.tabs, managed=args.managed, keep_interactive=args.keep_interactive,
+        tabs=args.tabs, managed=args.managed, keep_interactive=args.keep_interactive, matched=args.matched,
         requested_window=args.window, settle_seconds=args.settle,
         measure_seconds=args.seconds, os=platform.platform(), cpu=platform.processor(),
         logical_cores=psutil.cpu_count(), system_mib=psutil.virtual_memory().total / MIB,
@@ -480,6 +531,7 @@ def main():
         server.fixture = fixture
         server.expected = {str(i) for i in range(1, args.tabs + 1)}
         server.ready = set()
+        server.probe = None
         server.ready_lock = threading.Lock()
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()

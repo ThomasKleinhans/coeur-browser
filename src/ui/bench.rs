@@ -7,6 +7,7 @@ enum Phase {
     Load,
     Drain,
     Restore(Instant),
+    RetainState(Instant, u128),
     Rediscard(u128),
 }
 
@@ -62,6 +63,7 @@ fn advance(shell: &mut Shell, count: usize, phase: Phase) -> Option<Phase> {
     let n = shell.session.tabs.len();
     let active = shell.session.active;
     let mixed = std::env::var("RUST_BROWSER_KEEP_INTERACTIVE").as_deref() == Ok("1");
+    let state_probe = std::env::var("RUST_BROWSER_STATE_PROBE").as_deref() == Ok("1");
     let retained = if mixed {
         (1..=count as Id)
             .filter(|&id| id == count as Id || kept(id))
@@ -131,7 +133,7 @@ fn advance(shell: &mut Shell, count: usize, phase: Phase) -> Option<Phase> {
                 _ => {
                     // Append only synthetic records and remove them synchronously.
                     // No other UI task can insert a user tab during this check.
-                    for total in [51, 101] {
+                    for total in [51, 101].into_iter().filter(|_| !state_probe) {
                         if total < count {
                             continue;
                         }
@@ -163,14 +165,28 @@ fn advance(shell: &mut Shell, count: usize, phase: Phase) -> Option<Phase> {
         }
         Phase::Restore(start) if active == 1 && shell.live.len() == retained + 1 && n == count => {
             let ms = start.elapsed().as_millis();
-            shell.apply(Command::AllowSleep);
-            shell.apply(Command::AllowSleep);
-            if !shell.live.get(&1)?.activity.allowed {
-                return None;
+            if state_probe {
+                return Some(Phase::RetainState(Instant::now(), ms));
             }
-            shell.apply(Command::Select(count as Id));
-            Some(Phase::Rediscard(ms))
+            rediscard(shell, count, ms)
+        }
+        Phase::RetainState(start, ms) if active == 1 => {
+            if start.elapsed() < Duration::from_millis(750) {
+                Some(phase)
+            } else {
+                rediscard(shell, count, ms)
+            }
         }
         _ => None,
     }
+}
+
+fn rediscard(shell: &mut Shell, count: usize, ms: u128) -> Option<Phase> {
+    shell.apply(Command::AllowSleep);
+    shell.apply(Command::AllowSleep);
+    if !shell.live.get(&1)?.activity.allowed {
+        return None;
+    }
+    shell.apply(Command::Select(count as Id));
+    Some(Phase::Rediscard(ms))
 }
