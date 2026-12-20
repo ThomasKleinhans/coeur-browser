@@ -111,6 +111,8 @@ For a quick, network-independent CI check after staging and dependency provision
 
 Run the comparator for `--browser zen`, `--browser firefox`, and `--browser chrome` without `--managed` on the same machine. Pass `--exe` with an absolute path for a nonstandard install. Use the same `--tabs` value (1, 10, or 50), settle duration, and sample duration. The same loopback page and per-tab allocation are used across browsers, with a fresh isolated profile for each run. Keep runs sequential. Record the OS build, GPU and driver, power mode, display scale, and observed window sizes. Require successful page readiness and process exit before interpreting results. Compare the managed variant separately from the fully loaded variants because discarded pages retain metadata only. See [project status](STATUS.md) for recorded validation.
 
+For the comparison with equal tab residency, use the [matched Firefox and Rust Browser benchmark](benchmarks/results/2026-12-20-0cc048f/report.md). It documents the local GeckoDriver prerequisite and compares both builds with the same 35 of 50 tabs discarded.
+
 ## Architecture
 
 | Approach | Decision and trade-off |
