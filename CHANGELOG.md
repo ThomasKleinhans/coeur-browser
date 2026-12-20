@@ -2,6 +2,8 @@
 
 ## 0.0.3
 
+- Verified the Windows release against Zen, Firefox and Chrome in [51 measured runs](benchmarks/results/2026-12-19-810e817/report.md). At 50 tabs, discarding 49 eligible views reduced private commit by 81.35% relative to keeping the same views loaded.
+
 - Added explicit per-page auto sleep consent, manual sleep, and persisted per-tab protection. Sleeping tabs remain selectable and reload their retained URL on demand.
 - Added least-recently-used eviction under configurable private commit, live-view, and idle thresholds, with a cooldown and conservative eligibility checks.
 - Added a native resource row with observed process-tree private commit and CPU, live and sleeping views, and the most recent sleep reason.
