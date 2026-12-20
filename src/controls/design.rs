@@ -1,4 +1,4 @@
-use cef::{ImplWindow, Window, sys::cef_color_id_t::*};
+use cef::{ButtonState, ImplLabelButton, ImplWindow, LabelButton, Window, sys::cef_color_id_t::*};
 
 use crate::core::Theme;
 
@@ -11,8 +11,8 @@ pub(super) const TAB_HEIGHT: i32 = 32;
 pub(super) struct Palette {
     base: u32,
     pub sidebar: u32,
-    field: u32,
-    text: u32,
+    pub field: u32,
+    pub text: u32,
     muted: u32,
     accent: u32,
     pub selected: u32,
@@ -40,6 +40,17 @@ impl Palette {
                 selected: 0xff31594b,
             },
         }
+    }
+
+    pub fn button(&self, button: &LabelButton) {
+        for state in [
+            ButtonState::NORMAL,
+            ButtonState::HOVERED,
+            ButtonState::PRESSED,
+        ] {
+            button.set_text_color(state, self.text);
+        }
+        button.set_text_color(ButtonState::DISABLED, self.muted);
     }
 
     pub fn install(&self, window: &Window) {

@@ -314,7 +314,7 @@ def run_trial(args, exe, server):
                 window_time = time.monotonic() - start
                 hwnd = windows[0][0]
                 user.ShowWindow(hwnd, 9)  # SW_RESTORE
-                user.SetWindowPos(hwnd, None, 0, 0, 1100, 760, 0x16)
+                user.SetWindowPos(hwnd, None, 0, 0, *args.window, 0x16)
                 rect = W.RECT()
                 if user.GetClientRect(hwnd, C.byref(rect)):
                     client_size = [rect.right, rect.bottom]
@@ -436,10 +436,13 @@ def parse_args():
     parser.add_argument("--keep-interactive", action="store_true",
                         help="Keep editor and motion tabs live in the mixed Rust workload")
     parser.add_argument("--fixture", type=Path, help="Local fixture HTML implementing /ready")
+    parser.add_argument("--window", type=int, nargs=2, metavar=("WIDTH", "HEIGHT"), default=(1100, 760))
     parser.add_argument("--out", type=Path, required=True)
     args = parser.parse_args()
     if args.runs < 1 or args.seconds < 1 or args.settle < 0 or args.timeout < 1:
         parser.error("Use positive runs, measurement duration and timeout, and a nonnegative settle.")
+    if min(args.window) < 1:
+        parser.error("Window dimensions must be positive.")
     if args.managed and (args.browser != "rust" or args.tabs == 1):
         parser.error("--managed needs a Rust Browser run with more than one tab.")
     if args.keep_interactive and (not args.managed or not args.fixture
@@ -464,7 +467,7 @@ def main():
         fixture_sha256=hashlib.sha256(fixture).hexdigest(),
         exe_version=binary_version(exe),
         tabs=args.tabs, managed=args.managed, keep_interactive=args.keep_interactive,
-        settle_seconds=args.settle,
+        requested_window=args.window, settle_seconds=args.settle,
         measure_seconds=args.seconds, os=platform.platform(), cpu=platform.processor(),
         logical_cores=psutil.cpu_count(), system_mib=psutil.virtual_memory().total / MIB,
         python=platform.python_version(), psutil=psutil.__version__, runs=[],

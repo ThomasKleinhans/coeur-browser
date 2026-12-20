@@ -177,9 +177,8 @@ impl Shell {
             );
             if let Some(view) = view {
                 let mut child = View::from(&view);
-                self.controls.body.add_child_view_at(Some(&mut child), 2);
+                self.controls.content.add_child_view(Some(&mut child));
                 if view.browser().is_some() {
-                    self.controls.layout.set_flex_for_view(Some(&mut child), 1);
                     self.resources.sleeping.remove(&id);
                     self.live.insert(
                         id,
@@ -193,13 +192,14 @@ impl Shell {
                         },
                     );
                 } else {
-                    self.controls.body.remove_child_view(Some(&mut child));
+                    self.controls.content.remove_child_view(Some(&mut child));
                 }
             }
         }
         for (&key, page) in &self.live {
             View::from(&page.view).set_visible(i32::from(key == id));
         }
+        self.controls.content.invalidate_layout();
         self.window.layout();
         if let Some(page) = self.live.get(&id) {
             View::from(&page.view).request_focus();
@@ -349,7 +349,7 @@ impl Shell {
         if let Some(page) = self.live.remove(&id) {
             self.retiring.insert(id);
             self.controls
-                .body
+                .content
                 .remove_child_view(Some(&mut View::from(&page.view)));
         }
     }

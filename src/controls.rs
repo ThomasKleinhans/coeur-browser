@@ -55,6 +55,7 @@ impl Action {
 
 #[derive(Clone)]
 enum ButtonAction {
+    Readout,
     Fixed(Action),
     Tab(Rc<Cell<Option<u64>>>),
     Load(Rc<Cell<bool>>),
@@ -70,6 +71,7 @@ wrap_button_delegate! {
     impl ButtonDelegate {
         fn on_button_pressed(&self, _button: Option<&mut Button>) {
             match &self.action {
+                ButtonAction::Readout => {},
                 ButtonAction::Fixed(action) => action.run(),
                 ButtonAction::Tab(target) => {
                     if let Some(id) = target.get() {
@@ -173,15 +175,15 @@ impl TabButton {
 }
 
 pub struct Controls {
-    pub body: Panel,
-    pub layout: BoxLayout,
+    pub content: Panel,
     sidebar: Panel,
     settings: Panel,
     settings_button: LabelButton,
     theme_button: LabelButton,
     theme: Cell<Theme>,
-    connection: Textfield,
+    connection: LabelButton,
     rendered_tabs: RefCell<Option<TabPage>>,
+    buttons: Vec<LabelButton>,
 
     slots: Vec<TabButton>,
     earlier: TabButton,
@@ -193,12 +195,12 @@ pub struct Controls {
     forward: LabelButton,
     load: LabelButton,
     loading: Rc<Cell<bool>>,
-    resource_summary: Textfield,
+    resource_summary: LabelButton,
     allow_sleep: LabelButton,
     sleep: LabelButton,
     protect: LabelButton,
     resource_actions: Cell<Option<ResourceActions>>,
-    status: Textfield,
+    status: LabelButton,
 }
 
 #[derive(PartialEq, Eq)]
@@ -241,11 +243,12 @@ fn add_button(panel: &Panel, button: &LabelButton) {
     panel.add_child_view(Some(&mut View::from(button)));
 }
 
-fn read_only_field(name: &str) -> Option<Textfield> {
-    let field = textfield_create(None)?;
-    field.set_read_only(1);
-    field.set_font_list(Some(&CefString::from(UI_FONT)));
+fn readout(name: &str) -> Option<LabelButton> {
+    let field = button("", ButtonAction::Readout)?;
     field.set_focusable(0);
+    field.set_enabled(0);
+    field.set_font_list(Some(&CefString::from(UI_FONT)));
+    field.set_horizontal_alignment(HorizontalAlignment::LEFT);
     field.set_accessible_name(Some(&CefString::from(name)));
     Some(field)
 }
@@ -264,6 +267,8 @@ impl Controls {
         }))?;
         let (sidebar, _) = group(false, PADDING)?;
         let (body, layout) = group(false, 0)?;
+        let content = panel_create(None)?;
+        content.set_to_fill_layout()?;
         let (navigation, navigation_layout) = group(true, PADDING)?;
         let earlier = TabButton::new("Previous page")?;
         let later = TabButton::new("Next page")?;
@@ -307,8 +312,12 @@ impl Controls {
         for button in [&back, &forward, &load] {
             add_button(&navigation, button);
         }
-        let connection = read_only_field("Address scheme")?;
-        navigation.add_child_view(Some(&mut View::from(&connection)));
+        let connection = readout("Address scheme")?;
+        connection.set_minimum_size(Some(&Size {
+            width: 70,
+            height: TAB_HEIGHT,
+        }));
+        add_button(&navigation, &connection);
         let mut address_view = View::from(&address);
         navigation.add_child_view(Some(&mut address_view));
         navigation_layout.set_flex_for_view(Some(&mut address_view), 1);
@@ -321,7 +330,7 @@ impl Controls {
         settings.set_visible(0);
 
         let (resources, _) = group(false, PADDING)?;
-        let resource_summary = read_only_field("Browser resource usage")?;
+        let resource_summary = readout("Browser resource usage")?;
         resources.add_child_view(Some(&mut View::from(&resource_summary)));
         let (actions, _) = group(true, 0)?;
         let protect = button("Protect tab", ButtonAction::Fixed(Action::Protect))?;
@@ -331,16 +340,17 @@ impl Controls {
             add_button(&actions, button);
         }
         resources.add_child_view(Some(&mut View::from(&actions)));
-        let status = read_only_field("Page status")?;
+        let status = readout("Page status")?;
         resources.add_child_view(Some(&mut View::from(&status)));
 
         window.add_child_view(Some(&mut View::from(&sidebar)));
         let mut body_view = View::from(&body);
         window.add_child_view(Some(&mut body_view));
         root.set_flex_for_view(Some(&mut body_view), 1);
-        for child in [&navigation, &settings, &resources] {
+        for child in [&navigation, &settings, &content, &resources] {
             body.add_child_view(Some(&mut View::from(child)));
         }
+        layout.set_flex_for_view(Some(&mut View::from(&content)), 1);
         for (index, shortcut) in SHORTCUTS.iter().enumerate() {
             window.set_accelerator(
                 ACCELERATOR_START + index as i32,
@@ -352,9 +362,26 @@ impl Controls {
             );
         }
 
+        let buttons = [
+            &new_tab,
+            &close_tab,
+            &earlier.button,
+            &later.button,
+            &back,
+            &forward,
+            &load,
+            &settings_button,
+            &theme_button,
+            &protect,
+            &allow_sleep,
+            &sleep,
+        ]
+        .into_iter()
+        .cloned()
+        .collect();
         Some(Self {
-            body,
-            layout,
+            buttons,
+            content,
             sidebar,
             settings,
             settings_button,
@@ -386,6 +413,18 @@ impl Controls {
         let colors = Palette::of(theme);
         colors.install(window);
         self.sidebar.set_background_color(colors.sidebar);
+        self.address.set_background_color(colors.field);
+        for button in &self.buttons {
+            colors.button(button);
+        }
+        for item in [&self.connection, &self.resource_summary, &self.status] {
+            colors.button(item);
+            item.set_text_color(ButtonState::DISABLED, colors.text);
+        }
+        for slot in &self.slots {
+            colors.button(&slot.button);
+        }
+
         self.rendered_tabs.borrow_mut().take();
         let name = match theme {
             Theme::Light => "Switch to dark theme",
@@ -417,7 +456,7 @@ impl Controls {
         allowed: bool,
         confirmation: Option<bool>,
     ) {
-        if field_text(&self.resource_summary) != summary {
+        if CefString::from(&self.resource_summary.text()).to_string() != summary {
             self.resource_summary
                 .set_text(Some(&CefString::from(summary)));
         }
@@ -491,8 +530,12 @@ impl Controls {
             url.clone_into(&mut self.address_state.url.borrow_mut());
         }
         let scheme = scheme_label(url, loading);
-        if field_text(&self.connection) != scheme {
-            self.connection.set_text(Some(&CefString::from(scheme)));
+        if CefString::from(&self.connection.text()).to_string() != scheme {
+            label(
+                &self.connection,
+                scheme,
+                &format!("Address scheme: {scheme}"),
+            );
         }
         if changed_tab || (changed_url && !self.address_state.editing.get()) {
             self.address_state.reset(&self.address);
@@ -503,7 +546,7 @@ impl Controls {
         }
         self.back.set_enabled(i32::from(back));
         self.forward.set_enabled(i32::from(forward));
-        if field_text(&self.status) != status {
+        if CefString::from(&self.status.text()).to_string() != status {
             self.status.set_text(Some(&CefString::from(status)));
         }
     }
@@ -553,10 +596,21 @@ impl Controls {
                 slot.button.set_text(Some(&CefString::from(
                     format!("{prefix}{label}{suffix}").as_str(),
                 )));
+                let spoken = match title.split_once(' ') {
+                    Some(("[L]", title)) => format!("Live. {title}"),
+                    Some(("[…]", title)) => format!("Loading. {title}"),
+                    Some(("[!]", title)) => format!("Page error. {title}"),
+                    Some(("[Z]", title)) => format!("Sleeping. {title}"),
+                    Some(("[-]", title)) => format!("Unloaded. {title}"),
+                    Some(("[P]", title)) => format!("Protected. {title}"),
+                    Some(("[A]", title)) => format!("May sleep. {title}"),
+                    Some(("[?]", title)) => format!("Close pending. {title}"),
+                    _ => title.to_owned(),
+                };
                 let accessible_title = if selected {
-                    format!("Selected tab {}. {title}", start + offset + 1)
+                    format!("Selected tab {}. {spoken}", start + offset + 1)
                 } else {
-                    format!("Tab {}. {title}", start + offset + 1)
+                    format!("Tab {}. {spoken}", start + offset + 1)
                 };
                 slot.button
                     .set_accessible_name(Some(&CefString::from(accessible_title.as_str())));
