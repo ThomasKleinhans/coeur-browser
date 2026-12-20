@@ -50,12 +50,30 @@ The default profile is `%LOCALAPPDATA%\RustBrowser`. It holds Chromium's browsin
 
 Set `RUST_BROWSER_PROFILE` to another absolute path for a separate local profile. The QA harness also sets `RUST_BROWSER_URL` to a loopback start page and supplies a fresh temporary profile.
 
+### Native shell
+
+The sidebar lists the current page of vertical tabs. **Previous page** and
+**Next page** select the first tab of the adjacent page. Keyboard focus can
+reach the native buttons via Tab, and Ctrl+Tab cycles through all tabs.
+Ctrl+L selects the address. Open **Settings** with its button or Ctrl+comma,
+then choose the light or dark shell theme. The theme is stored in the
+protected session on normal exit.
+
+The address row distinguishes HTTP and HTTPS and shows loading. The scheme
+is descriptive. Certificate failures appear in the page status and Chromium
+keeps control of certificate validation. Tab prefixes show live, loading,
+error, protected, sleeping and restored metadata states. The shell theme
+covers the native browser controls. Web content and Windows decorations use
+their own appearance.
+
+See [v0.0.4 smoke checks and captures](qa/v0.0.4.md) and the [design decision](docs/adr/0004-native-shell.md).
+
 ### Tab sleep and resource use
 
 - **Allow auto sleep** then **Confirm auto sleep** permits one discard of the selected page after you switch away. Choose **Revoke auto sleep** to withdraw permission while the page is selected. Navigating, reactivating the page, or interacting with content revokes consent. The policy leaves unapproved pages live.
-- **Sleep tab** then **Confirm sleep** switches to another tab and asks CEF to close the selected page. At least two tabs are required. The tab stays in the strip and selecting it opens a fresh view at the retained URL. Save your work first. Page history, script state, form edits, and reading position can be lost when a view closes.
+- **Sleep tab** then **Confirm sleep** switches to another tab and asks CEF to close the selected page. At least two tabs are required. The tab stays in the sidebar and selecting it opens a fresh view at the retained URL. Save your work first. Page history, script state, form edits, and reading position can be lost when a view closes.
 - **Protect tab** prevents both automatic and manual sleep. This preference survives normal shutdown. The browser also excludes pages that are loading, have observed interaction or capture, or display a page error. CEF can report capture, while the app relies on explicit consent and tab protection for cases such as playback, picture-in-picture, and script-managed drafts.
-- The tab strip shows `[L]` for an ordinary live tab, `[-]` for an unloaded session tab, `[Z]` for a tab put to sleep, `[?]` for a pending sleep request, `[P]` for a protected live tab, and `[A]` for a live tab with automatic sleep permission. The resource row shows process-tree private commit, CPU as a percentage of one logical core, observed process count, live and asleep counts, and the most recent sleep reason.
+- The sidebar shows `[L]` for an ordinary live tab, `[-]` for an unloaded session tab, `[Z]` for a tab put to sleep, `[?]` for a pending sleep request, `[P]` for a protected live tab, and `[A]` for a live tab with automatic sleep permission. The resource row shows process-tree private commit, CPU as a percentage of one logical core, observed process count, live and asleep counts, and the most recent sleep reason.
 
 Set these environment variables in the launch shell to tune automatic sleep. Restart the browser to apply changes.
 

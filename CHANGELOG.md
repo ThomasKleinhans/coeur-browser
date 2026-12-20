@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.0.4
+
+- Added a native vertical tab sidebar, connection scheme and tab-state indicators, and a compact settings panel.
+- Added light and dark browser chrome with a theme preference stored in the protected session.
+- Added a reproducible 50-tab mixed workload for release performance checks.
+
 ## 0.0.3
 
 - Verified the Windows release against Zen, Firefox and Chrome in [51 measured runs](benchmarks/results/2026-12-19-810e817/report.md). At 50 tabs, discarding 49 eligible views reduced private commit by 81.35% relative to keeping the same views loaded.
