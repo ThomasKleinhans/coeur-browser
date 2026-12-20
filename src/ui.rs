@@ -29,6 +29,7 @@ enum Message {
     Browser(Id, Event),
     Shutdown,
     Destroyed,
+    ThemeChanged,
 }
 
 wrap_task! {
@@ -109,7 +110,7 @@ wrap_window_delegate! {
             Size { width: 1100, height: 760 }
         }
         fn minimum_size(&self, _view: Option<&mut View>) -> Size {
-            Size { width: 850, height: 360 }
+            Size { width: 900, height: 470 }
         }
     }
     impl PanelDelegate {}
@@ -125,6 +126,9 @@ wrap_window_delegate! {
             if EXIT.get() { return 1; }
             post(Message::Shutdown);
             0
+        }
+        fn on_theme_colors_changed(&self, _window: Option<&mut Window>, _chrome_theme: i32) {
+            post(Message::ThemeChanged);
         }
         fn on_window_destroyed(&self, _window: Option<&mut Window>) {
             post(Message::Destroyed);
@@ -144,7 +148,6 @@ struct Live {
 struct Shell {
     resources: Manager,
     window: Window,
-    layout: BoxLayout,
     controls: Controls,
     session: Session,
     start: String,
@@ -174,9 +177,9 @@ impl Shell {
             );
             if let Some(view) = view {
                 let mut child = View::from(&view);
-                self.window.add_child_view_at(Some(&mut child), 2);
+                self.controls.body.add_child_view_at(Some(&mut child), 2);
                 if view.browser().is_some() {
-                    self.layout.set_flex_for_view(Some(&mut child), 1);
+                    self.controls.layout.set_flex_for_view(Some(&mut child), 1);
                     self.resources.sleeping.remove(&id);
                     self.live.insert(
                         id,
@@ -190,7 +193,7 @@ impl Shell {
                         },
                     );
                 } else {
-                    self.window.remove_child_view(Some(&mut child));
+                    self.controls.body.remove_child_view(Some(&mut child));
                 }
             }
         }
@@ -260,6 +263,10 @@ impl Shell {
                 }
             }
             _ if EXIT.get() => return,
+            Message::ThemeChanged => {
+                self.controls.apply_theme(&self.window, self.session.theme);
+                self.paint();
+            }
             Message::Shutdown => {
                 self.shutdown();
             }
@@ -341,7 +348,8 @@ impl Shell {
     fn detach(&mut self, id: Id) {
         if let Some(page) = self.live.remove(&id) {
             self.retiring.insert(id);
-            self.window
+            self.controls
+                .body
                 .remove_child_view(Some(&mut View::from(&page.view)));
         }
     }
@@ -356,6 +364,15 @@ impl Shell {
         match cmd {
             AllowSleep | Sleep => self.request_sleep(matches!(cmd, Sleep)),
             Protect => self.toggle_protection(),
+            Settings => {
+                self.controls.toggle_settings();
+                self.paint();
+            }
+            ToggleTheme => {
+                self.session.theme = self.session.theme.toggled();
+                self.controls.apply_theme(&self.window, self.session.theme);
+                self.paint();
+            }
             New => {
                 self.session.new_tab(self.start.clone());
                 self.show();
@@ -485,23 +502,16 @@ pub fn open(session: Session, start: &str) -> bool {
     let Some(window) = window_create_top_level(Some(&mut FrameDelegate::new())) else {
         return false;
     };
-    let settings = BoxLayoutSettings {
-        cross_axis_alignment: AxisAlignment::STRETCH,
-        ..Default::default()
-    };
-    let Some((layout, controls)) = window
-        .set_to_box_layout(Some(&settings))
-        .zip(Controls::install(&window))
-    else {
+    let Some(controls) = Controls::install(&window) else {
         EXIT.set(true);
         window.close();
         return false;
     };
     window.set_title(Some(&CefString::from("Rust Browser")));
+    controls.apply_theme(&window, session.theme);
     let mut shell = Shell {
         resources: Manager::new(),
         window,
-        layout,
         controls,
         session,
         start: start.to_owned(),

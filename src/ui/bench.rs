@@ -53,10 +53,22 @@ pub(super) fn start() {
     }
 }
 
+fn kept(id: Id) -> bool {
+    matches!(id % 10, 0 | 8 | 9)
+}
+
 fn advance(shell: &mut Shell, count: usize, phase: Phase) -> Option<Phase> {
     let base = shell.start.strip_suffix("?tab=1")?.to_owned();
     let n = shell.session.tabs.len();
     let active = shell.session.active;
+    let mixed = std::env::var("RUST_BROWSER_KEEP_INTERACTIVE").as_deref() == Ok("1");
+    let retained = if mixed {
+        (1..=count as Id)
+            .filter(|&id| id == count as Id || kept(id))
+            .count()
+    } else {
+        1
+    };
     if n == 0
         || n > count
         || !shell.live.contains_key(&active)
@@ -93,22 +105,24 @@ fn advance(shell: &mut Shell, count: usize, phase: Phase) -> Option<Phase> {
                 return None;
             }
             shell.resources.policy = crate::policy::Policy {
-                max_live: 1,
+                max_live: retained,
                 budget_mib: 0,
                 idle: Duration::ZERO,
                 cooldown: Duration::from_secs(1),
             };
             for (&id, page) in &mut shell.live {
-                page.activity.allowed = id != active;
+                page.activity.allowed = id != active && !(mixed && kept(id));
             }
             Some(Phase::Drain)
         }
         Phase::Drain | Phase::Rediscard(_) if active == count as Id && n == count => {
-            if shell.live.len() > 1 {
+            if shell.live.len() > retained {
                 shell.resource_tick();
                 return Some(phase);
             }
-            if shell.resources.sleeping.len() != count - 1 {
+            if shell.resources.sleeping.len() != count - retained
+                || (mixed && (1..=count as Id).any(|id| kept(id) && !shell.live.contains_key(&id)))
+            {
                 return None;
             }
             let elapsed = match phase {
@@ -127,7 +141,7 @@ fn advance(shell: &mut Shell, count: usize, phase: Phase) -> Option<Phase> {
                         shell.session.select(active);
                         shell.show();
                         if shell.session.tabs.len() != total
-                            || shell.live.len() != 1
+                            || shell.live.len() != retained
                             || !shell.live.contains_key(&active)
                         {
                             return None;
@@ -147,7 +161,7 @@ fn advance(shell: &mut Shell, count: usize, phase: Phase) -> Option<Phase> {
                 .set_title(Some(&CefString::from(title.as_str())));
             None
         }
-        Phase::Restore(start) if active == 1 && shell.live.len() == 2 && n == count => {
+        Phase::Restore(start) if active == 1 && shell.live.len() == retained + 1 && n == count => {
             let ms = start.elapsed().as_millis();
             shell.apply(Command::AllowSleep);
             shell.apply(Command::AllowSleep);

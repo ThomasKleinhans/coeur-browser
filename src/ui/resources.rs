@@ -104,6 +104,10 @@ impl Shell {
             "[-] "
         } else if tab.protected {
             "[P] "
+        } else if self.live[&tab.id].loading {
+            "[…] "
+        } else if !self.live[&tab.id].notice.is_empty() {
+            "[!] "
         } else if self.live[&tab.id].activity.allowed {
             "[A] "
         } else {

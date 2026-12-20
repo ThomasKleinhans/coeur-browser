@@ -25,6 +25,8 @@ pub enum Command {
     AllowSleep,
     Sleep,
     Protect,
+    Settings,
+    ToggleTheme,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -36,11 +38,30 @@ pub struct Tab {
     pub protected: bool,
 }
 
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Theme {
+    #[default]
+    Light,
+    Dark,
+}
+
+impl Theme {
+    pub fn toggled(self) -> Self {
+        match self {
+            Self::Light => Self::Dark,
+            Self::Dark => Self::Light,
+        }
+    }
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct Session {
     pub tabs: Vec<Tab>,
     /// The empty session uses 0 to represent the absence of an active tab.
     pub active: Id,
+    #[serde(default)]
+    pub theme: Theme,
     next_id: Id,
     #[serde(skip)]
     closed: VecDeque<(usize, Tab)>,
@@ -57,6 +78,7 @@ impl Session {
         let mut session = Self {
             tabs: Vec::new(),
             active: 0,
+            theme: Theme::default(),
             next_id: 1,
             closed: VecDeque::new(),
         };
@@ -320,6 +342,7 @@ mod tests {
         session.new_tab("https://www.iana.org/?q=synthetic-secret".to_owned());
         session.save(&dir.0).unwrap();
         session.tabs[0].protected = true;
+        session.theme = session.theme.toggled();
         for index in 3..=101 {
             session.new_tab(format!("https://example.org/{index}"));
         }
@@ -328,6 +351,7 @@ mod tests {
         session.save(&dir.0).unwrap();
         let mut restored = Session::load(&dir.0, START).unwrap();
         assert_eq!(restored.tabs, session.tabs);
+        assert_eq!(restored.theme, Theme::Dark);
         assert_eq!(restored.active, first);
         assert_eq!(restored.new_tab(START.to_owned()), 102);
         let path = dir.0.join(SESSION_FILE);

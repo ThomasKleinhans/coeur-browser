@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Mixed browser workload</title>
+<style>
+  body { margin: 2rem auto; padding: 0 1rem; max-width: 62rem; font: 16px system-ui; }
+  article, section { padding: .6rem; border-bottom: 1px solid #bbb; }
+  textarea, canvas, video { width: min(100%, 48rem); display: block; }
+  option { color: #172635; }
+  td { padding: .3rem 1rem; }
+</style>
+<h1></h1>
+<main></main>
+<script>
+  const id = Number(new URLSearchParams(location.search).get("tab"));
+  const main = document.querySelector("main");
+  const kind = id % 10;
+  document.title = "Memory fixture " + id;
+  const heading = document.querySelector("h1");
+  const add = (tag, text, parent = main) => {
+    const node = document.createElement(tag);
+    node.textContent = text;
+    parent.append(node);
+    return node;
+  };
+  if (kind < 4) {
+    heading.textContent = "Reference library";
+    for (let i = 0; i < 160; i++) {
+      const section = add("article", "");
+      add("h2", "Reference section " + (i + 1), section);
+      add("p", "Compare local reading, layout and navigation costs. ".repeat(5), section);
+    }
+  } else if (kind < 7) {
+    heading.textContent = "Project tracker";
+    const table = add("table", "");
+    for (let i = 0; i < 280; i++) {
+      const row = table.insertRow();
+      for (const cell of [i + 1, "Project " + (i % 7), "Review " + (i % 3), (i * id) % 100]) {
+        row.insertCell().textContent = cell;
+      }
+    }
+  } else if (kind < 9) {
+    heading.textContent = "Draft editor";
+    const label = add("label", "Draft");
+    const editor = add("textarea", "Draft notes for task " + id, label);
+    editor.rows = 12;
+    add("p", "Edits stay in the document until it closes.");
+  } else {
+    heading.textContent = "Motion preview";
+    const source = add("canvas", "");
+    source.width = 640;
+    source.height = 360;
+    const context = source.getContext("2d");
+    let frame = 0;
+    const paint = () => {
+      context.fillStyle = "#123046";
+      context.fillRect(0, 0, 640, 360);
+      context.fillStyle = "#70e2af";
+      context.fillRect(frame++ % 500, 60, 120, 240);
+    };
+    paint();
+    if (source.captureStream) {
+      const video = add("video", "");
+      video.muted = true;
+      video.playsInline = true;
+      video.srcObject = source.captureStream(12);
+      video.play().catch(() => {});
+      source.hidden = true;
+    }
+    setInterval(paint, 1000 / 12);
+  }
+  const bytes = kind < 4 ? 1 : kind < 7 ? 8 : 3;
+  const data = new Uint32Array(bytes * 1024 * 1024 / 4);
+  for (let i = 0; i < data.length; i++) data[i] = Math.imul(i + id, 2654435761);
+  window.fixturePayload = data;
+  fetch("/ready?tab=" + id, {
+    method: "POST",
+    body: String((main.offsetHeight + data[id]) >>> 0),
+    cache: "no-store",
+  });
+</script>
+</html>

@@ -264,10 +264,10 @@ class ProcessTree:
         return [proc.pid for proc in alive if proc.is_running()]
 
 
-def launch_args(browser, exe, profile, urls, managed):
+def launch_args(browser, exe, profile, urls, managed, keep_interactive):
     env = os.environ.copy()
     for key in ("RUST_BROWSER_PROFILE", "RUST_BROWSER_URL", "RUST_BROWSER_BENCH",
-                "RUST_BROWSER_MANAGED", "RUST_BROWSER_TAB_SMOKE"):
+                "RUST_BROWSER_MANAGED", "RUST_BROWSER_TAB_SMOKE", "RUST_BROWSER_KEEP_INTERACTIVE"):
         env.pop(key, None)
     if browser == "rust":
         env.update(
@@ -277,6 +277,8 @@ def launch_args(browser, exe, profile, urls, managed):
         )
         if managed:
             env["RUST_BROWSER_MANAGED"] = "1"
+        if keep_interactive:
+            env["RUST_BROWSER_KEEP_INTERACTIVE"] = "1"
         return [str(exe)], env
     if browser == "chrome":
         return [str(exe), f"--user-data-dir={profile}", "--no-first-run", urls[0]], env
@@ -293,7 +295,7 @@ def run_trial(args, exe, server):
     urls = [f"{base_url}?tab={i}" for i in range(1, args.tabs + 1)]
     with server.ready_lock:
         server.ready.clear()
-    cmd, env = launch_args(args.browser, exe, path, urls, args.managed)
+    cmd, env = launch_args(args.browser, exe, path, urls, args.managed, args.keep_interactive)
     start = time.monotonic()
     tree = ProcessTree(psutil.Popen(cmd, cwd=exe.parent, env=env), exe, path)
     samples = []
@@ -431,12 +433,18 @@ def parse_args():
     parser.add_argument("--seconds", type=float, default=5)
     parser.add_argument("--timeout", type=float, default=120)
     parser.add_argument("--managed", action="store_true")
+    parser.add_argument("--keep-interactive", action="store_true",
+                        help="Keep editor and motion tabs live in the mixed Rust workload")
+    parser.add_argument("--fixture", type=Path, help="Local fixture HTML implementing /ready")
     parser.add_argument("--out", type=Path, required=True)
     args = parser.parse_args()
     if args.runs < 1 or args.seconds < 1 or args.settle < 0 or args.timeout < 1:
         parser.error("Use positive runs, measurement duration and timeout, and a nonnegative settle.")
     if args.managed and (args.browser != "rust" or args.tabs == 1):
         parser.error("--managed needs a Rust Browser run with more than one tab.")
+    if args.keep_interactive and (not args.managed or not args.fixture
+                                  or args.fixture.name != "mixed.html"):
+        parser.error("--keep-interactive needs --managed and the mixed.html fixture.")
     if args.exe and not args.exe.is_absolute():
         parser.error("--exe must be absolute.")
     return args
@@ -449,11 +457,14 @@ def main():
         else Path(os.environ["ProgramFiles"]) / PROGRAMS[args.browser]
     )
     exe = (args.exe or default_exe).resolve(strict=True)
-    fixture = Path(__file__).with_name("fixture.html").read_bytes()
+    fixture_path = args.fixture or Path(__file__).with_name("fixture.html")
+    fixture = fixture_path.read_bytes()
     result = dict(
         browser=args.browser, exe=exe.name, exe_sha256=sha256(exe),
+        fixture_sha256=hashlib.sha256(fixture).hexdigest(),
         exe_version=binary_version(exe),
-        tabs=args.tabs, managed=args.managed, settle_seconds=args.settle,
+        tabs=args.tabs, managed=args.managed, keep_interactive=args.keep_interactive,
+        settle_seconds=args.settle,
         measure_seconds=args.seconds, os=platform.platform(), cpu=platform.processor(),
         logical_cores=psutil.cpu_count(), system_mib=psutil.virtual_memory().total / MIB,
         python=platform.python_version(), psutil=psutil.__version__, runs=[],
