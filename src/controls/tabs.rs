@@ -134,8 +134,8 @@ impl Row {
         if let Some(action) = close {
             let close = button_with_chrome("", action, Some((chrome.clone(), 2)))?;
             bare(&close, 28, 28);
-            label(&close, "", "Fermer cet onglet");
-            close.set_tooltip_text(Some(&CefString::from("Fermer l’onglet (Ctrl+W)")));
+            label(&close, "", "Close this tab");
+            close.set_tooltip_text(Some(&CefString::from("Close tab (Ctrl+W)")));
             close.set_visible(0);
             chrome.close.replace(Some(close));
         }
@@ -222,10 +222,10 @@ impl Tabs {
     pub fn install() -> Option<Self> {
         let (panel, _) = stack(false, edges(0, 0, 0, 0), ROW_GAP, AxisAlignment::START)?;
         let new_tab = Row::new(ButtonAction::Fixed(Action::New), None)?;
-        label(&new_tab.main, "Nouvel onglet", "Nouvel onglet");
+        label(&new_tab.main, "New tab", "New tab");
         new_tab
             .main
-            .set_tooltip_text(Some(&CefString::from("Nouvel onglet (Ctrl+T)")));
+            .set_tooltip_text(Some(&CefString::from("New tab (Ctrl+T)")));
         panel.add_child_view(Some(&mut View::from(&new_tab.panel)));
         let mut rows = Vec::with_capacity(MAX_ROWS);
         for _ in 0..MAX_ROWS {
@@ -239,8 +239,8 @@ impl Tabs {
             rows.push((row, target, RefCell::new(None)));
         }
         let (pager, _) = stack(true, edges(0, 0, 0, 0), 4, AxisAlignment::CENTER)?;
-        let earlier = TabButton::new("‹ Précédents")?;
-        let later = TabButton::new("Suivants ›")?;
+        let earlier = TabButton::new("‹ Previous")?;
+        let later = TabButton::new("Next ›")?;
         add_button(&pager, &earlier.button);
         add_button(&pager, &later.button);
         pager.set_visible(0);
@@ -327,14 +327,14 @@ impl Tabs {
             // A page that is not in memory has a quieter badge.
             let faded = matches!(state, "[Z]" | "[-]") && !selected;
             let (text, spoken) = match state {
-                "[…]" => (title.clone(), "Chargement en cours"),
-                "[!]" => (format!("Erreur · {title}"), "Erreur"),
-                "[?]" => (format!("Fermeture · {title}"), "Fermeture en cours"),
-                "[•]" => (format!("Épinglé · {title}"), "Épinglé"),
-                "[Z]" => (title.clone(), "En veille"),
-                "[-]" => (title.clone(), "Non chargé"),
-                "[P]" => (title.clone(), "Protégé de la veille"),
-                "[A]" => (title.clone(), "Veille automatique autorisée"),
+                "[…]" => (title.clone(), "Loading"),
+                "[!]" => (format!("Error · {title}"), "Error"),
+                "[?]" => (format!("Closing · {title}"), "Closing"),
+                "[•]" => (format!("Pinned · {title}"), "Pinned"),
+                "[Z]" => (title.clone(), "Asleep"),
+                "[-]" => (title.clone(), "Not loaded"),
+                "[P]" => (title.clone(), "Protected from sleep"),
+                "[A]" => (title.clone(), "Automatic sleep allowed"),
                 _ => (title.clone(), ""),
             };
             let look = Badge {
@@ -370,10 +370,10 @@ impl Tabs {
                 set_text(&row.main, colors.text);
                 badge.replace(Some(look));
             }
-            let position = format!("Onglet {} sur {}", start + offset + 1, tabs.len());
+            let position = format!("Tab {} of {}", start + offset + 1, tabs.len());
             let mut name = format!("{title}. {position}");
             if selected {
-                name.push_str(", sélectionné");
+                name.push_str(", selected");
             }
             if !spoken.is_empty() {
                 name = format!("{name}. {spoken}");
@@ -467,7 +467,7 @@ impl Tiles {
             };
             if url.is_empty() {
                 target.replace(None);
-                let name = "Ajouter cette page aux favoris";
+                let name = "Add this page to favourites";
                 label(tile, "", name);
                 tile.set_tooltip_text(Some(&CefString::from(name)));
                 let fills = Fills {
@@ -483,7 +483,7 @@ impl Tiles {
             let site = site(url);
             let title = page_title(title);
             let title = if title.is_empty() { &site } else { &title };
-            label(tile, "", &format!("Favori : {title}"));
+            label(tile, "", &format!("Favourite: {title}"));
             tile.set_tooltip_text(Some(&CefString::from(format!("{title}\n{site}").as_str())));
             let fills = Fills {
                 rest: if *selected {

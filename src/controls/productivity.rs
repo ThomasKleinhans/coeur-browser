@@ -71,12 +71,7 @@ fn action_row(
 impl Productivity {
     pub fn install() -> Option<Self> {
         let (footer, layout) = stack(true, edges(0, 2, 0, 2), 0, AxisAlignment::CENTER)?;
-        let downloads = icon_control(
-            "Téléchargements · bientôt disponibles",
-            ButtonAction::Readout,
-            34,
-            34,
-        )?;
+        let downloads = icon_control("Downloads · coming soon", ButtonAction::Readout, 34, 34)?;
         downloads.set_enabled(0);
         add_button(&footer, &downloads);
         let spacer = || {
@@ -94,7 +89,7 @@ impl Productivity {
         }
         spacer()?;
         let add = icon_control(
-            "Nouvel espace",
+            "New workspace",
             ButtonAction::Fixed(Action::NewWorkspace),
             34,
             34,
@@ -105,29 +100,29 @@ impl Productivity {
         let search = textfield_create(Some(&mut SearchEntry::new()))?;
         search.set_font_list(Some(&CefString::from(UI_FONT)));
         search.set_placeholder_text(Some(&CefString::from(
-            "Rechercher dans les onglets, favoris et historique",
+            "Search tabs, favourites and history",
         )));
-        search.set_accessible_name(Some(&CefString::from("Recherche et commandes")));
+        search.set_accessible_name(Some(&CefString::from("Search and commands")));
         palette.add_child_view(Some(&mut View::from(&search)));
         let mut actions = Vec::new();
         action_row(
             &palette,
             &[
-                ("Nouvel espace", Action::NewWorkspace),
-                ("Déplacer au suivant", Action::MoveWorkspace),
-                ("Renommer", Action::Rename),
-                ("Épingler", Action::Pin),
-                ("Rouvrir", Action::Reopen),
+                ("New workspace", Action::NewWorkspace),
+                ("Move to next", Action::MoveWorkspace),
+                ("Rename", Action::Rename),
+                ("Pin", Action::Pin),
+                ("Reopen", Action::Reopen),
             ],
             &mut actions,
         )?;
         action_row(
             &palette,
             &[
-                ("Espace ‹", Action::WorkspaceEarlier),
-                ("Espace ›", Action::WorkspaceLater),
-                ("Onglet ↑", Action::TabEarlier),
-                ("Onglet ↓", Action::TabLater),
+                ("Workspace ‹", Action::WorkspaceEarlier),
+                ("Workspace ›", Action::WorkspaceLater),
+                ("Tab ↑", Action::TabEarlier),
+                ("Tab ↓", Action::TabLater),
             ],
             &mut actions,
         )?;
@@ -258,9 +253,9 @@ impl Productivity {
                 art::dot((width, 30), active, color, colors.ring, fill)
             });
             let name = format!(
-                "Espace {}{}",
+                "Workspace {}{}",
                 workspace.name,
-                if active { " (actif)" } else { "" }
+                if active { " (active)" } else { "" }
             );
             label(&dot.button, "", &name);
             dot.button
@@ -286,7 +281,7 @@ fn results(session: &Session, query: &str) -> Vec<SearchResult> {
         crate::core::clean_label(if title.is_empty() { url } else { title }, 92)
     };
     let mut entries = Vec::new();
-    if !query.starts_with("favoris:") && !query.starts_with("historique:") {
+    if !query.starts_with("favourites:") && !query.starts_with("history:") {
         entries.extend(
             session
                 .tabs
@@ -294,14 +289,14 @@ fn results(session: &Session, query: &str) -> Vec<SearchResult> {
                 .filter(|t| matches(&t.title, &t.url))
                 .take(RESULT_LIMIT)
                 .map(|t| SearchResult {
-                    label: format!("Onglet · {}", name(&t.title, &t.url)),
+                    label: format!("Tab · {}", name(&t.title, &t.url)),
                     action: ResultAction::Select(t.id),
                 }),
         );
     }
     let sections = [
-        ("favoris:", "Favori", &session.favorites),
-        ("historique:", "Historique", &session.history),
+        ("favourites:", "Favourite", &session.favorites),
+        ("history:", "History", &session.history),
     ];
     for (prefix, section, records) in sections {
         let filter = query.strip_prefix(prefix).map(str::trim).unwrap_or(&query);

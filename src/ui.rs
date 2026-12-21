@@ -260,9 +260,9 @@ impl Shell {
             View::from(&page.view).request_focus();
         } else {
             self.error = if self.retiring.contains(&id) {
-                "La page précédente finit de se fermer"
+                "The previous page is still closing"
             } else {
-                "Impossible d’ouvrir la page. Actualisez pour réessayer."
+                "Could not open the page. Reload to try again."
             }
             .into();
         }
@@ -322,7 +322,7 @@ impl Shell {
                 self.retiring.remove(&id);
                 self.resources.closed(id);
                 if self.live.remove(&id).is_some() && !EXIT.get() {
-                    self.error = "La page s’est fermée. Actualisez pour réessayer.".into();
+                    self.error = "The page closed. Reload to try again.".into();
                     self.paint();
                 }
                 if !EXIT.get()
@@ -496,14 +496,14 @@ impl Shell {
                     self.show();
                     self.controls.focus();
                 } else {
-                    self.error = "Limite de six espaces atteinte.".into();
+                    self.error = "You can have up to six workspaces.".into();
                     self.paint();
                 }
             }
             MoveWorkspace => {
                 let workspace = self.session.next_workspace(1);
                 if workspace == self.session.current_workspace() {
-                    self.error = "Créez un second espace pour déplacer cet onglet.".into();
+                    self.error = "Create a second workspace to move this tab.".into();
                 } else {
                     self.session.move_active(workspace);
                     self.error.clear();
@@ -550,7 +550,7 @@ impl Shell {
                 self.paint();
             }
             PaletteRun(query) => {
-                if let Some(name) = query.trim().strip_prefix("renommer ") {
+                if let Some(name) = query.trim().strip_prefix("rename ") {
                     self.controls.dismiss_palette();
                     self.apply(RenameWorkspace(name.to_owned()));
                     self.controls.focus();
@@ -705,7 +705,7 @@ impl Shell {
             Event::Error(error) => page.notice = error,
             Event::Crashed => {
                 page.loading = false;
-                page.notice = "La page a cessé de fonctionner. Actualisez pour la relancer.".into();
+                page.notice = "The page stopped working. Reload to restart it.".into();
             }
             _ => return,
         }

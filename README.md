@@ -54,7 +54,7 @@ Set `COEUR_BROWSER_PROFILE` to another absolute path for a separate local profil
 
 The sidebar holds the navigation buttons, up to four recent favourites as
 tiles, the vertical tabs and the workspaces. When the tabs do not all fit,
-**Précédents** and **Suivants** show the adjacent page. A tab shows its close
+**Previous** and **Next** show the adjacent page. A tab shows its close
 button on hover or when selected. Keyboard focus reaches the native buttons
 via Tab, and Ctrl+Tab cycles through all tabs.
 
@@ -83,10 +83,10 @@ All workspaces share one Chromium profile and its site data.
 - **Ctrl+K** opens the command palette with search across open tabs,
   favourites and history. Use the visible controls to move the active tab
   to the next workspace, pin it, reorder it or reorder the active workspace.
-- Select **Renommer** and type the name after the suggested prefix, then press
+- Select **Rename** and type the name after the suggested prefix, then press
   Enter. **Ctrl+Shift+T** reopens the most recently closed tab in its workspace.
-- **Ctrl+D** toggles the current page in favourites. Search with `favoris:`
-  or `historique:` to show only that section. **Ctrl+Shift+B** toggles the sidebar.
+- **Ctrl+D** toggles the current page in favourites. Search with `favourites:`
+  or `history:` to show only that section. **Ctrl+Shift+B** toggles the sidebar.
 
 Downloads are not available yet and their button is disabled.
 
@@ -94,9 +94,9 @@ See the [v0.0.5 Windows checks](qa/v0.0.5.md).
 
 ### Tab sleep and resource use
 
-- **Autoriser la veille auto** then **Confirmer la veille auto** permits one discard of the selected page after you switch away. Choose **Refuser la veille auto** to withdraw permission while the page is selected. Navigating, reactivating the page, or interacting with content revokes consent. The policy leaves unapproved pages live.
-- **Mettre en veille** then **Confirmer la veille** switches to another tab and asks CEF to close the selected page. At least two tabs are required. The tab stays in the sidebar and selecting it opens a fresh view at the retained URL. Save your work first. Page history, script state, form edits, and reading position can be lost when a view closes.
-- **Protéger l’onglet** prevents both automatic and manual sleep. This preference survives normal shutdown. The browser also excludes pages that are loading, have observed interaction or capture, or display a page error. CEF can report capture, while the app relies on explicit consent and tab protection for cases such as playback, picture-in-picture, and script-managed drafts.
+- **Allow auto sleep** then **Confirm auto sleep** permits one discard of the selected page after you switch away. Choose **Revoke auto sleep** to withdraw permission while the page is selected. Navigating, reactivating the page, or interacting with content revokes consent. The policy leaves unapproved pages live.
+- **Sleep tab** then **Confirm sleep** switches to another tab and asks CEF to close the selected page. At least two tabs are required. The tab stays in the sidebar and selecting it opens a fresh view at the retained URL. Save your work first. Page history, script state, form edits, and reading position can be lost when a view closes.
+- **Protect tab** prevents both automatic and manual sleep. This preference survives normal shutdown. The browser also excludes pages that are loading, have observed interaction or capture, or display a page error. CEF can report capture, while the app relies on explicit consent and tab protection for cases such as playback, picture-in-picture, and script-managed drafts.
 - A page that is not in memory has a faded badge in the sidebar. Accessible names also announce loading, errors, sleep and protection. The resource row shows process-tree private commit, CPU as a percentage of one logical core, observed process count, live and asleep counts, and the most recent sleep reason.
 
 Set these environment variables in the launch shell to tune automatic sleep. Restart the browser to apply changes.

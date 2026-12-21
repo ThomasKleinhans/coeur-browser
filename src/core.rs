@@ -328,7 +328,7 @@ fn resolve_with_search(
 ) -> Result<String, String> {
     let value = input.trim();
     if value.is_empty() || input.chars().any(char::is_control) {
-        return Err("Saisissez une adresse web ou une recherche".to_owned());
+        return Err("Enter a web address or a search".to_owned());
     }
     if let Some(url) = parse_web_url(value) {
         return Ok(url.into());
@@ -346,7 +346,7 @@ fn resolve_with_search(
     }
     let first_word = value.split_whitespace().next().unwrap_or_default();
     if value.starts_with(['/', '\\']) || first_word.contains([':', '\\']) {
-        return Err("Seules les adresses HTTP et HTTPS sont prises en charge".to_owned());
+        return Err("Only HTTP and HTTPS addresses are supported".to_owned());
     }
     let template = search_template()?;
     let Some((before, after)) = template.split_once("{query}") else {

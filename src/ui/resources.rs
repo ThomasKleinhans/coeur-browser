@@ -116,7 +116,7 @@ impl Shell {
             "[L] "
         };
         let title = if tab.title.is_empty() {
-            "Sans titre"
+            "Untitled"
         } else {
             &tab.title
         };
@@ -142,10 +142,10 @@ impl Shell {
             .filter(|(id, _)| *id == active.id)
             .map(|(_, manual)| manual);
         let metrics = r.monitor.latest().filter(|s| s.complete).map_or_else(
-            || "Mesure indisponible".to_owned(),
+            || "Measurement unavailable".to_owned(),
             |s| {
                 format!(
-                    "{} Mio privés · {:.1} % CPU · {} processus",
+                    "{} MiB private · {:.1}% CPU · {} processes",
                     s.private_bytes >> 20,
                     s.cpu_percent,
                     s.processes
@@ -153,19 +153,21 @@ impl Shell {
             },
         );
         let detail = if !r.pending.is_empty() {
-            " · fermeture en cours"
+            " · closing"
         } else {
             ""
         };
         let summary = format!(
-            "{metrics} · {} chargés · {} en veille · {}{detail}",
+            "{metrics} · {} live · {} asleep · {}{detail}",
             self.live.len(),
             r.sleeping.len(),
-            r.last_reason.unwrap_or("aucune mise en veille")
+            r.last_reason.unwrap_or("no tab put to sleep")
         );
         self.controls
             .resources(&summary, active.protected, allowed, confirm);
-        confirm.map(|_| "Seuls l’adresse et le titre sont gardés. Une saisie non enregistrée peut être perdue et les médias s’arrêtent.")
+        confirm.map(
+            |_| "Only the address and title are kept. Unsaved input can be lost and media stops.",
+        )
     }
 
     pub(super) fn toggle_protection(&mut self) {
@@ -178,7 +180,7 @@ impl Shell {
         }
         self.error.clear();
         if self.resources.pending.contains_key(&id) {
-            self.error = "Une mise en veille est déjà en cours. Cet onglet sera conservé.".into();
+            self.error = "Another tab is already going to sleep. This tab stays loaded.".into();
         }
         self.paint();
     }
@@ -197,20 +199,20 @@ impl Shell {
             || self.live.get(&id).is_none_or(|p| !p.can_sleep())
         {
             self.error =
-                "Veille impossible : page protégée, occupée, modifiée ou indisponible.".into();
+                "This page cannot sleep: it is protected, busy, edited or unavailable.".into();
         } else if manual && self.session.workspace_tabs().count() < 2 {
-            self.error = "Ouvrez un autre onglet avant de mettre celui-ci en veille.".into();
+            self.error = "Open another tab before putting this one to sleep.".into();
         } else if !confirmed {
             self.resources.confirm = Some((id, manual));
         } else if manual {
             self.session.cycle(1);
             self.show();
             if self.live.contains_key(&self.session.active) {
-                self.begin_sleep(id, "à la demande");
+                self.begin_sleep(id, "manual");
             } else {
                 self.session.select(id);
                 self.show();
-                self.error = "Impossible d’activer un autre onglet. Mise en veille annulée.".into();
+                self.error = "Could not switch to another tab. Sleep cancelled.".into();
             }
         } else if let Some(p) = self.live.get_mut(&id) {
             p.activity.allowed = true;
@@ -241,7 +243,7 @@ impl Shell {
                 self.resources.pending.insert(id, reason);
                 host.close_browser(0);
             } else {
-                self.error = "Page indisponible. Mise en veille annulée.".into();
+                self.error = "Page unavailable. Sleep cancelled.".into();
             }
         }
     }
@@ -291,9 +293,9 @@ impl Shell {
             self.begin_sleep(
                 id,
                 match reason {
-                    Reason::Budget => "budget mémoire",
-                    Reason::Count => "limite d’onglets chargés",
-                    Reason::Idle => "inactivité",
+                    Reason::Budget => "memory budget",
+                    Reason::Count => "live tab limit",
+                    Reason::Idle => "idle timeout",
                 },
             );
             self.paint();

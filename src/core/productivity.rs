@@ -14,7 +14,7 @@ pub struct Workspace {
 pub(super) fn initial_workspaces() -> Vec<Workspace> {
     vec![Workspace {
         id: 0,
-        name: "Personnel".into(),
+        name: "Personal".into(),
         selected: 0,
     }]
 }
@@ -82,7 +82,7 @@ impl Session {
         let id = self.workspaces.iter().map(|w| w.id).max().unwrap_or(0) + 1;
         self.workspaces.push(Workspace {
             id,
-            name: format!("Espace {}", self.workspaces.len() + 1),
+            name: format!("Workspace {}", self.workspaces.len() + 1),
             selected: 0,
         });
         self.open_workspace(id, start)
@@ -229,8 +229,8 @@ mod tests {
         assert!(session.add_workspace(start));
         let work = session.active;
         let notes = session.new_tab("https://example.org/".to_owned());
-        session.rename_workspace("  Projet  ");
-        assert_eq!(session.workspaces[1].name, "Projet");
+        session.rename_workspace("  Project  ");
+        assert_eq!(session.workspaces[1].name, "Project");
         session.reorder_workspace(-1);
         assert_eq!(session.workspaces[0].id, 1);
         session.cycle(1);
@@ -257,7 +257,7 @@ mod tests {
         assert_eq!(session.current_workspace(), 0);
         let work = session.add_workspace(start);
         assert!(work);
-        session.rename_workspace("Bureau");
+        session.rename_workspace("Office");
         session.compact = true;
         session.toggle_favorite();
         session.record_visit(session.active);

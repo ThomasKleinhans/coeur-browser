@@ -100,9 +100,9 @@ impl Action {
             Self::Favorite => Command::Favorite,
             Self::Compact => Command::Compact,
             Self::Palette => Command::Palette,
-            Self::Favorites => Command::PaletteMode("favoris:".into()),
-            Self::History => Command::PaletteMode("historique:".into()),
-            Self::Rename => Command::PaletteMode("renommer ".into()),
+            Self::Favorites => Command::PaletteMode("favourites:".into()),
+            Self::History => Command::PaletteMode("history:".into()),
+            Self::Rename => Command::PaletteMode("rename ".into()),
             Self::MinimizeWindow => Command::MinimizeWindow,
             Self::MaximizeWindow => Command::MaximizeWindow,
             Self::CloseWindow => Command::CloseWindow,
@@ -230,21 +230,15 @@ impl Navigation {
         let control = |name, action| icon_control(name, action, 32, 32);
         let toggle = control(
             if compact {
-                "Afficher la barre latérale (Ctrl+Maj+B)"
+                "Show sidebar (Ctrl+Shift+B)"
             } else {
-                "Masquer la barre latérale (Ctrl+Maj+B)"
+                "Hide sidebar (Ctrl+Shift+B)"
             },
             ButtonAction::Fixed(Action::Compact),
         )?;
-        let back = control(
-            "Page précédente (Alt+Gauche)",
-            ButtonAction::Fixed(Action::Back),
-        )?;
-        let forward = control(
-            "Page suivante (Alt+Droite)",
-            ButtonAction::Fixed(Action::Forward),
-        )?;
-        let load = control("Actualiser (Ctrl+R)", ButtonAction::Load(loading.clone()))?;
+        let back = control("Back (Alt+Left)", ButtonAction::Fixed(Action::Back))?;
+        let forward = control("Forward (Alt+Right)", ButtonAction::Fixed(Action::Forward))?;
+        let load = control("Reload (Ctrl+R)", ButtonAction::Load(loading.clone()))?;
         add_button(&panel, &toggle);
         let drag_space = if compact {
             None
@@ -278,9 +272,9 @@ impl Navigation {
 
     fn show_loading(&self, loading: bool, colors: &Palette) {
         let (icon, name) = if loading {
-            (Icon::Close, "Arrêter le chargement")
+            (Icon::Close, "Stop loading")
         } else {
-            (Icon::Reload, "Actualiser (Ctrl+R)")
+            (Icon::Reload, "Reload (Ctrl+R)")
         };
         let button = &self.load;
         set_icon(button, icon, 16.0, (32, 32), 8.0, colors, colors.text);
@@ -291,11 +285,11 @@ impl Navigation {
 
 const MENU_START: i32 = 2000;
 const MENU: &[(&str, Action)] = &[
-    ("Rechercher et commander", Action::Palette),
-    ("Favoris", Action::Favorites),
-    ("Historique", Action::History),
-    ("Changer de thème", Action::ToggleTheme),
-    ("Réglages (Ctrl+,)", Action::Settings),
+    ("Search and commands", Action::Palette),
+    ("Favourites", Action::Favorites),
+    ("History", Action::History),
+    ("Switch theme", Action::ToggleTheme),
+    ("Settings (Ctrl+,)", Action::Settings),
 ];
 
 wrap_menu_model_delegate! {
@@ -316,7 +310,7 @@ wrap_menu_model_delegate! {
 fn page_menu() -> Option<MenuModel> {
     let menu = menu_model_create(Some(&mut MenuCommands::new()))?;
     let empty = MENU_START - 1;
-    menu.add_item(empty, Some(&CefString::from("Aucune extension installée")));
+    menu.add_item(empty, Some(&CefString::from("No extensions installed")));
     menu.set_enabled(empty, 0);
     for (index, (name, action)) in MENU.iter().enumerate() {
         if matches!(action, Action::Palette | Action::ToggleTheme) {
@@ -613,13 +607,13 @@ impl Controls {
 
         let address = Address::install()?;
         let favorite = icon_control(
-            "Ajouter aux favoris (Ctrl+D)",
+            "Add to favourites (Ctrl+D)",
             ButtonAction::Fixed(Action::Favorite),
             32,
             32,
         )?;
         let menu_button = icon_control(
-            "Extensions et réglages",
+            "Extensions and settings",
             ButtonAction::Fixed(Action::Menu),
             32,
             32,
@@ -627,9 +621,9 @@ impl Controls {
         let divider = image_surface()?;
         bare(&divider, 13, 18);
         let captions = [
-            ("Réduire", Action::MinimizeWindow),
-            ("Agrandir", Action::MaximizeWindow),
-            ("Fermer", Action::CloseWindow),
+            ("Minimize", Action::MinimizeWindow),
+            ("Maximize", Action::MaximizeWindow),
+            ("Close", Action::CloseWindow),
         ]
         .map(|(name, action)| icon_control(name, ButtonAction::Fixed(action), 46, BAR_HEIGHT));
         let [Some(minimize), Some(maximize), Some(close)] = captions else {
@@ -653,13 +647,13 @@ impl Controls {
 
         let (settings, _) = group(true, 0)?;
         let theme_button = button("", ButtonAction::Fixed(Action::ToggleTheme))?;
-        let favorites = button("Favoris", ButtonAction::Fixed(Action::Favorites))?;
-        let history = button("Historique", ButtonAction::Fixed(Action::History))?;
-        let close_settings = button("Fermer les réglages", ButtonAction::Fixed(Action::Settings))?;
+        let favorites = button("Favourites", ButtonAction::Fixed(Action::Favorites))?;
+        let history = button("History", ButtonAction::Fixed(Action::History))?;
+        let close_settings = button("Close settings", ButtonAction::Fixed(Action::Settings))?;
         for button in [&theme_button, &favorites, &history, &close_settings] {
             add_button(&settings, button);
         }
-        let resource_summary = readout("Ressources du navigateur")?;
+        let resource_summary = readout("Browser resources")?;
         let (sleep_actions, _) = group(true, 0)?;
         let protect = button("", ButtonAction::Fixed(Action::Protect))?;
         let allow_sleep = button("", ButtonAction::Fixed(Action::AllowSleep))?;
@@ -672,7 +666,7 @@ impl Controls {
         add_button(&settings_panel, &resource_summary);
         add_panel(&settings_panel, &sleep_actions);
         settings_panel.set_visible(0);
-        let status = readout("État de la page")?;
+        let status = readout("Page status")?;
         status.set_visible(0);
 
         // The page outline is the frame's background, one pixel around it.
@@ -817,8 +811,8 @@ impl Controls {
             item.set_text_color(ButtonState::DISABLED, colors.text);
         }
         let name = match theme {
-            Theme::Light => "Passer au thème sombre",
-            Theme::Dark => "Passer au thème clair",
+            Theme::Light => "Switch to dark theme",
+            Theme::Dark => "Switch to light theme",
         };
         label(&self.theme_button, name, name);
     }
@@ -882,45 +876,37 @@ impl Controls {
         if protected {
             label(
                 &self.protect,
-                "Ne plus protéger",
-                "Retirer la protection de cet onglet contre la veille",
+                "Stop protecting",
+                "Stop protecting this tab from sleep",
             );
         } else {
-            label(
-                &self.protect,
-                "Protéger l’onglet",
-                "Protéger cet onglet de la veille",
-            );
+            label(&self.protect, "Protect tab", "Protect this tab from sleep");
         }
         match (allowed, confirmation) {
             (_, Some(false)) => label(
                 &self.allow_sleep,
-                "Confirmer la veille auto",
-                "Confirmer une mise en veille automatique de cette page",
+                "Confirm auto sleep",
+                "Confirm one automatic sleep of this page",
             ),
             (true, _) => label(
                 &self.allow_sleep,
-                "Refuser la veille auto",
-                "Retirer l’autorisation de veille automatique de cette page",
+                "Revoke auto sleep",
+                "Withdraw this page's permission to sleep automatically",
             ),
             (false, _) => label(
                 &self.allow_sleep,
-                "Autoriser la veille auto",
-                "Autoriser une mise en veille automatique de cette page",
+                "Allow auto sleep",
+                "Allow one automatic sleep of this page",
             ),
         }
         if confirmation == Some(true) {
             label(
                 &self.sleep,
-                "Confirmer la veille",
-                "Confirmer la mise en veille immédiate de cet onglet",
+                "Confirm sleep",
+                "Confirm putting this tab to sleep now",
             );
         } else {
-            label(
-                &self.sleep,
-                "Mettre en veille",
-                "Mettre cet onglet en veille maintenant",
-            );
+            label(&self.sleep, "Sleep tab", "Put this tab to sleep now");
         }
         self.allow_sleep.set_enabled(i32::from(!protected));
         self.sleep.set_enabled(i32::from(!protected));
@@ -968,10 +954,10 @@ impl Controls {
                 (
                     Icon::StarFilled,
                     colors.star,
-                    "Retirer des favoris (Ctrl+D)",
+                    "Remove from favourites (Ctrl+D)",
                 )
             } else {
-                (Icon::Star, colors.text, "Ajouter aux favoris (Ctrl+D)")
+                (Icon::Star, colors.text, "Add to favourites (Ctrl+D)")
             };
             let button = &self.favorite;
             set_icon(button, icon, 17.0, (32, 32), 8.0, &colors, color);
@@ -989,9 +975,9 @@ impl Controls {
         let maximized = window.is_maximized() != 0;
         if self.maximized.replace(Some(maximized)) != Some(maximized) {
             let (kind, name) = if maximized {
-                (Caption::Restore, "Restaurer")
+                (Caption::Restore, "Restore")
             } else {
-                (Caption::Maximize, "Agrandir")
+                (Caption::Maximize, "Maximize")
             };
             self.set_caption(1, kind);
             label(&self.captions[1], "", name);

@@ -90,10 +90,10 @@ impl Address {
         let chrome = RowChrome::new(&panel, fill)?;
 
         let (display, layout) = stack(true, edges(0, 12, 0, 12), 8, AxisAlignment::STRETCH)?;
-        let connection = readout("Protocole de la page")?;
+        let connection = readout("Page protocol")?;
         let site = readout("Site")?;
         site.set_font_list(Some(&CefString::from(UI_FONT_MEDIUM)));
-        let title = readout("Titre de la page")?;
+        let title = readout("Page title")?;
         add_button(&display, &connection);
         add_button(&display, &site);
         let mut view = View::from(&title);
@@ -111,8 +111,8 @@ impl Address {
         let state = Rc::new(AddressState::default());
         let field = textfield_create(Some(&mut AddressDelegate::new(state.clone())))?;
         field.set_font_list(Some(&CefString::from(UI_FONT)));
-        field.set_placeholder_text(Some(&CefString::from("Rechercher ou saisir une adresse")));
-        field.set_accessible_name(Some(&CefString::from("Adresse web")));
+        field.set_placeholder_text(Some(&CefString::from("Search or enter an address")));
+        field.set_accessible_name(Some(&CefString::from("Web address")));
         field.set_visible(0);
         panel.add_child_view(Some(&mut View::from(&field)));
         Some(Self {
@@ -198,7 +198,7 @@ impl Address {
             .set_image(ButtonState::NORMAL, image.clone().as_mut());
         self.site.set_text(Some(&CefString::from(site.as_str())));
         self.title.set_text(Some(&CefString::from(title.as_str())));
-        let name = format!("Modifier l’adresse. {site}. Protocole : {scheme}");
+        let name = format!("Edit address. {site}. Protocol: {scheme}");
         self.open
             .set_accessible_name(Some(&CefString::from(name.as_str())));
         self.open.set_tooltip_text(Some(&CefString::from(url)));

@@ -75,7 +75,7 @@ def capture(hwnd, name):
 import json
 import subprocess
 
-fixture = """<!doctype html><meta charset=utf-8><title>Carnet de conception</title>
+fixture = """<!doctype html><meta charset=utf-8><title>Design notebook</title>
 <style>
   :root {background:#1c1b21;color:#eee8ef;font:17px Georgia}
   body{margin:0} header{border-bottom:1px solid #37343e;padding:23px 56px;color:#a6b6d8;font:600 16px system-ui}
@@ -83,13 +83,13 @@ fixture = """<!doctype html><meta charset=utf-8><title>Carnet de conception</tit
   .intro{color:#c6becb;line-height:1.55;font-size:21px;max-width:660px}
   p{line-height:1.65} aside{float:right;width:38%;height:160px;margin:12px 0 0 30px;background:linear-gradient(135deg,#313953,#263b67 50%,#78576b);border-radius:8px}
 </style>
-<header>Carnet de conception</header>
-<article><small>Notes de terrain</small><h1></h1>
-<p class=intro>Les espaces séparent les sujets. Les onglets gardent leur place pendant que vous passez de l’un à l’autre.</p>
-<aside aria-hidden=true></aside><p>Ce document local vérifie que le contenu web reste en place pendant la navigation entre espaces. Les pages sont rendues par Chromium tandis que la barre et les commandes utilisent des contrôles natifs.</p>
+<header>Design notebook</header>
+<article><small>Field notes</small><h1></h1>
+<p class=intro>Workspaces keep subjects apart. Tabs keep their place while you move from one to the other.</p>
+<aside aria-hidden=true></aside><p>This local document checks that web content stays in place while you move between workspaces. Chromium renders the pages, while the sidebar and commands use native controls.</p>
 </article><script>
 const id = Number(new URLSearchParams(location.search).get("tab"));
-document.title = ["", "Repères pour une lecture verticale", "Notes de typographie", "Le jardin en hiver", "Liste de travail"][id];
+document.title = ["", "A guide to vertical reading", "Typography notes", "The garden in winter", "Work list"][id];
 document.querySelector("h1").textContent = document.title;
 requestAnimationFrame(()=>requestAnimationFrame(()=>fetch("/ready?tab="+id,{method:"POST",body:"1"})));
 </script>""".encode()
@@ -106,10 +106,10 @@ with FixtureServer(("127.0.0.1", 0), Fixture) as server, tempfile.TemporaryDirec
         urls = {i:f"http://127.0.0.1:{server.server_port}/workload?tab={i}" for i in range(1,5)}
         initial = {
             "theme":"dark", "active":1, "next_id":5, "workspaces":[
-                {"id":0,"name":"Personnel","selected":1},{"id":1,"name":"Travail","selected":4},
-                {"id":2,"name":"Lecture","selected":0}],
+                {"id":0,"name":"Personal","selected":1},{"id":1,"name":"Work","selected":4},
+                {"id":2,"name":"Reading","selected":0}],
             "tabs":[{"id":i,"url":urls[i],"title":title,"workspace":int(i==4)}
-                    for i,title in enumerate(["Repères pour une lecture verticale","Notes de typographie","Le jardin en hiver","Liste de travail"],1)],
+                    for i,title in enumerate(["A guide to vertical reading","Typography notes","The garden in winter","Work list"],1)],
         }
         env = os.environ | {"COEUR_BROWSER_PROFILE":str(profile),"COEUR_BROWSER_URL":urls[1]}
         for key in ("COEUR_BROWSER_BENCH","COEUR_BROWSER_TAB_SMOKE","COEUR_BROWSER_MANAGED"):
@@ -133,7 +133,7 @@ with FixtureServer(("127.0.0.1", 0), Fixture) as server, tempfile.TemporaryDirec
                 if restart:
                     assert server.ready=={"1"}
                     capture(hwnd,"restored")
-                    print("Lazy startup selected workspace=Personnel, one document loaded",flush=True)
+                    print("Lazy startup selected workspace=Personal, one document loaded",flush=True)
                     continue
                 capture(hwnd,"dark")
                 press(hwnd,0x11,0x10,0x27)
