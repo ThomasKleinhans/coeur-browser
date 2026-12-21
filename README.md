@@ -46,7 +46,7 @@ $env:RUST_BROWSER_SEARCH = 'https://www.google.com/search?q={query}'
 .\target\release\rust_browser.exe
 ```
 
-The default profile is `%LOCALAPPDATA%\RustBrowser`. It holds Chromium's browsing data and the Windows user-protected `tabs.dat` snapshot. The snapshot contains tab IDs, order, titles, full URLs, sleep protection, and the active tab. Windows [DPAPI](https://learn.microsoft.com/en-us/windows/win32/api/dpapi/nf-dpapi-cryptprotectdata) protects the snapshot for the current user. Programs running under that account may still read it. Full URLs can include private terms and parameters. This protection applies only to the snapshot. If it cannot be restored, close the browser and move `tabs.dat` to a safe backup before starting fresh. A normal shutdown saves the session. Recently closed tabs are held in memory for the current run. A restart restores URLs and titles, with no browser back/forward history or form state restored by the tab model.
+The default profile is `%LOCALAPPDATA%\RustBrowser`. It holds Chromium's browsing data and the Windows user-protected `tabs.dat` snapshot. The snapshot contains tab IDs, order, titles, full URLs, sleep protection, and the active tab. Windows [DPAPI](https://learn.microsoft.com/en-us/windows/win32/api/dpapi/nf-dpapi-cryptprotectdata) protects the snapshot for the current user. Programs running under that account may still read it. Full URLs can include private terms and parameters. This protection applies only to the snapshot. If it cannot be restored, close the browser and move `tabs.dat` to a safe backup before starting fresh. A normal shutdown saves the session. The snapshot also holds workspace names and order, pinned tabs, favourites, up to 160 history entries and up to 32 recently closed tabs. A restart restores URLs and titles, with no browser back/forward history or form state restored by the tab model.
 
 Set `RUST_BROWSER_PROFILE` to another absolute path for a separate local profile. The QA harness also sets `RUST_BROWSER_URL` to a loopback start page and supplies a fresh temporary profile.
 
@@ -67,6 +67,28 @@ covers the native browser controls. Web content and Windows decorations use
 their own appearance.
 
 See [v0.0.4 smoke checks and captures](qa/v0.0.4.md) and the [design decision](docs/adr/0004-native-shell.md).
+
+### Workspaces and command palette
+
+The sidebar footer shows the active workspace and up to six coloured
+workspace buttons. Use **+** to create a workspace and **Ctrl+Shift+Left/Right**
+to switch. The bar lists the selected workspace's tabs. A workspace remembers
+its selected tab. When reopening the app, the other tabs load on demand.
+All workspaces share one Chromium profile and its site data.
+
+- **Ctrl+K** opens the command palette with search across open tabs,
+  favourites and history. Use the visible controls to move the active tab
+  to the next workspace, pin it, reorder it or reorder the active workspace.
+- Select **Renommer** and type the name after the suggested prefix, then press
+  Enter. **Ctrl+Shift+T** reopens the most recently closed tab in its workspace.
+- **Ctrl+D** toggles the current page in favourites. Search with `favoris:`
+  or `historique:` to show only that section. **Ctrl+Shift+B** toggles the sidebar.
+- Use **⋯** to switch between the light and dark themes. The dark theme uses
+  the supplied burgundy design as a reference. The central area displays the
+  open website. Mail, calendar, music, notes, downloads and split view appear
+  as disabled controls.
+
+See the [v0.0.5 Windows checks](qa/v0.0.5.md).
 
 ### Tab sleep and resource use
 
