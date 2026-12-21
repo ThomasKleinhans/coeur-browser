@@ -2,6 +2,8 @@
 
 ## 0.0.4
 
+- Fixed initial Windows window placement and browser viewport layout to address the blank page at startup on mixed-DPI displays.
+
 - Added a native vertical tab sidebar, connection scheme and tab-state indicators, and a compact settings panel.
 - Added light and dark browser chrome with a theme preference stored in the protected session.
 - Added a reproducible 50-tab mixed workload for release performance checks.
