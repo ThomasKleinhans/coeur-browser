@@ -1,5 +1,5 @@
 #requires -Version 5.1
-# Run from the project root. Dot-source to retain the SDK paths for cargo test.
+# Run from the project root. Dot-source to retain the CEF paths for cargo test.
 $ErrorActionPreference = 'Stop'
 if ((Get-Location).Path -ne $PSScriptRoot) { throw 'Run build.ps1 from the repository root.' }
 $archive = 'target/cef.tar.bz2'
@@ -20,6 +20,7 @@ if (!(Test-Path "$cef/$sha256.ready")) {
     New-Item -ItemType File "$cef/$sha256.ready" | Out-Null
 }
 $env:LIB = "$cef\Release;$env:LIB"
+$env:PATH = "$cef\Release;$env:PATH"
 cargo build --locked --release
 if ($LASTEXITCODE) { throw 'Release build failed.' }
 Copy-Item "$cef/Release/bootstrap.exe" "$out/coeur_browser.exe" -Force

@@ -1,0 +1,46 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    uses: ./.github/workflows/ci.yml
+
+  release:
+    name: Publish the Windows build
+    needs: test
+    runs-on: windows-2025
+    timeout-minutes: 45
+    permissions:
+      contents: write
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install stable Rust
+        run: |
+          rustup toolchain install stable --profile minimal
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          rustup default stable
+
+      - name: Build
+        run: ./build.ps1
+
+      - name: Package
+        run: ./tools/package.ps1 -Tag $env:GITHUB_REF_NAME
+
+      - name: Create the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $files = (Get-ChildItem target/package -File -Filter 'coeur-browser-*').FullName
+          gh release create $env:GITHUB_REF_NAME $files --repo $env:GITHUB_REPOSITORY --verify-tag --title "Coeur Browser $env:GITHUB_REF_NAME" --notes-file target/package/notes.md

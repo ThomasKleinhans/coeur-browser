@@ -1,8 +1,14 @@
 # Coeur Browser
 
+[![CI](https://github.com/ThomasKleinhans/coeur-browser/actions/workflows/ci.yml/badge.svg)](https://github.com/ThomasKleinhans/coeur-browser/actions/workflows/ci.yml)
+
 A Windows 11 x86-64 browser prototype built with Rust and Chromium Embedded Framework (CEF). It aims for low memory and CPU use, with a native shell for tabs, workspaces, optional tab sleep and resource use. See the [changelog](CHANGELOG.md), [tab architecture decision](docs/adr/0002-tabs.md), and [resource manager decision](docs/adr/0003-resources.md).
 
 This is an early, unsigned development build. Do not use it for sensitive accounts.
+
+## Download
+
+Get the Windows x64 zip from the [releases page](https://github.com/ThomasKleinhans/coeur-browser/releases), extract the whole folder and run `coeur_browser.exe`. The program is not signed yet, so Windows may show a warning at first launch.
 
 ## Build and run
 
@@ -132,6 +138,15 @@ The Windows entry point uses CEF's matching sandbox-enabled bootstrap executable
 - The supported target is Windows 11 x86-64. The prototype has one window. User-initiated HTTP(S) links that request a supported tab disposition can open a new tab. Other pop-ups are blocked. Downloads are disabled and show a status message.
 - Restored background tabs initially use only session metadata. A live background view keeps its Chromium state until closed or discarded. This release implements discard and reload. Multi-window support, extensions, private browsing mode, and synchronization are not available.
 - Web compatibility, hardware acceleration across drivers, IME, accessibility, and mixed-DPI behavior need broader coverage.
+
+## Continuous integration and releases
+
+Every push to `main` and every pull request is formatted, linted, tested, built and launched once on Windows by [GitHub Actions](.github/workflows/ci.yml). To publish a version:
+
+1. Set `version` in `Cargo.toml`, run `cargo check` to update `Cargo.lock`, and add a `## <version>` section to `CHANGELOG.md`. Commit and push.
+2. Push a matching tag, for example `git tag v0.0.5` then `git push origin v0.0.5`.
+
+The [release workflow](.github/workflows/release.yml) runs the checks again, then creates the GitHub release with the zip, its SHA-256 checksum and the changelog section. It stops if the tag and `Cargo.toml` disagree.
 
 ## License
 
