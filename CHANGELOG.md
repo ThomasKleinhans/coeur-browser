@@ -3,10 +3,11 @@
 ## Unreleased
 
 - Renamed the project to Coeur Browser. The crate is `coeur-browser`, the staged program is `coeur_browser.exe`, settings use the `COEUR_BROWSER_` prefix and the comparator selects this browser with `--browser coeur`.
-- The default profile is now `%LOCALAPPDATA%\CoeurBrowser`. Data in the previous default folder is not moved automatically. Benchmark commands for revisions before the rename need the comparator from the same revision, and archived raw data keeps the original process names.
+- The default profile is now `%LOCALAPPDATA%\CoeurBrowser`. Data in the previous default folder is not moved automatically. Benchmark commands for revisions before the rename need the comparator from the same revision.
 - Rebuilt the native shell from the dark Windows design: navigation in the sidebar, four favourite tiles, an address bar with the site and title, one colour per workspace, rounded page corners and native-size caption buttons.
 - Moved history, theme, settings and the command palette to a menu behind the extensions button. New profiles start in the dark theme, and load errors say what went wrong.
-- Translated the interface, project brief, agent rules and test fixtures to English. The palette prefixes are now `favourites:`, `history:` and `rename`. Workspaces that already have a name keep it.
+- Licensed the project under the GNU General Public License, version 3.
+- Translated the interface and test fixtures to English. The palette prefixes are now `favourites:`, `history:` and `rename`. Workspaces that already have a name keep it.
 
 ## 0.0.5
 

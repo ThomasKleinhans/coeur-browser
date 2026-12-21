@@ -132,3 +132,11 @@ The Windows entry point uses CEF's matching sandbox-enabled bootstrap executable
 - The supported target is Windows 11 x86-64. The prototype has one window. User-initiated HTTP(S) links that request a supported tab disposition can open a new tab. Other pop-ups are blocked. Downloads are disabled and show a status message.
 - Restored background tabs initially use only session metadata. A live background view keeps its Chromium state until closed or discarded. This release implements discard and reload. Multi-window support, extensions, private browsing mode, and synchronization are not available.
 - Web compatibility, hardware acceleration across drivers, IME, accessibility, and mixed-DPI behavior need broader coverage.
+
+## License
+
+Copyright (C) 2026 Coeur Browser
+
+Coeur Browser is free software: you can redistribute it and/or modify it under the terms of the [GNU General Public License, version 3](LICENSE), as published by the Free Software Foundation. It is distributed without any warranty.
+
+CEF, Chromium and the Rust dependencies keep their own licenses. The build places the CEF license and the Chromium credits next to the executable.

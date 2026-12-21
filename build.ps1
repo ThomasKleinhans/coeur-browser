@@ -24,5 +24,6 @@ cargo build --locked --release
 if ($LASTEXITCODE) { throw 'Release build failed.' }
 Copy-Item "$cef/Release/bootstrap.exe" "$out/coeur_browser.exe" -Force
 Copy-Item "$cef/Release/*.dll","$cef/Release/*.bin","$cef/Release/*.json","$cef/LICENSE.txt","$cef/CREDITS.html" $out -Force
+Copy-Item "$PSScriptRoot/LICENSE" "$out/COEUR_BROWSER_LICENSE.txt" -Force
 Copy-Item "$cef/Resources/*" $out -Recurse -Force
 Write-Host "Built $out/coeur_browser.exe"
