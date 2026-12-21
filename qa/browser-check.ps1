@@ -383,7 +383,7 @@ function Get-Median($Values) {
     return ($sorted[$mid - 1] + $sorted[$mid]) / 2
 }
 
-if ($Mode -ne 'Benchmark') { $Runs = 1 }
+if ($Mode -eq 'Tabs' -or ($Mode -eq 'Smoke' -and !$PSBoundParameters.ContainsKey('Runs'))) { $Runs = 1 }
 $checks = @(for ($run = 1; $run -le $Runs; $run++) { Invoke-BrowserCheck $run })
 $summary = $null
 if ($Mode -eq 'Benchmark') {

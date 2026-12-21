@@ -27,6 +27,7 @@ thread_local! {
 enum Message {
     Command(Command),
     Browser(Id, Event),
+    Startup,
     Shutdown,
     Destroyed,
     ThemeChanged,
@@ -103,11 +104,53 @@ wrap_browser_view_delegate! {
     }
 }
 
+const WINDOW_SIZE: Size = Size {
+    width: 1100,
+    height: 760,
+};
+
+fn centered_window(area: Rect) -> Rect {
+    if area.width <= 0 || area.height <= 0 {
+        return Rect::default();
+    }
+    let width = WINDOW_SIZE.width.min(area.width);
+    let height = WINDOW_SIZE.height.min(area.height);
+    Rect {
+        x: area.x + (area.width - width) / 2,
+        y: area.y + (area.height - height) / 2,
+        width,
+        height,
+    }
+}
+
+fn startup_bounds() -> Rect {
+    use windows_sys::Win32::{Foundation::POINT, UI::WindowsAndMessaging::GetPhysicalCursorPos};
+
+    let mut cursor = POINT::default();
+    // SAFETY: cursor is writable for the one POINT returned by User32.
+    let available = unsafe { GetPhysicalCursorPos(&mut cursor) } != 0;
+    let display = available
+        .then(|| {
+            display_get_nearest_point(
+                Some(&Point {
+                    x: cursor.x,
+                    y: cursor.y,
+                }),
+                1,
+            )
+        })
+        .flatten()
+        .or_else(display_get_primary);
+    display.map_or_else(Rect::default, |display| {
+        centered_window(display.work_area())
+    })
+}
+
 wrap_window_delegate! {
     struct FrameDelegate {}
     impl ViewDelegate {
         fn preferred_size(&self, _view: Option<&mut View>) -> Size {
-            Size { width: 1100, height: 760 }
+            WINDOW_SIZE
         }
         fn minimum_size(&self, _view: Option<&mut View>) -> Size {
             Size { width: 900, height: 470 }
@@ -115,6 +158,7 @@ wrap_window_delegate! {
     }
     impl PanelDelegate {}
     impl WindowDelegate {
+        fn initial_bounds(&self, _window: Option<&mut Window>) -> Rect { startup_bounds() }
         fn window_runtime_style(&self) -> RuntimeStyle { RuntimeStyle::ALLOY }
         fn can_resize(&self, _window: Option<&mut Window>) -> i32 { 1 }
         fn can_maximize(&self, _window: Option<&mut Window>) -> i32 { 1 }
@@ -177,6 +221,12 @@ impl Shell {
             );
             if let Some(view) = view {
                 let mut child = View::from(&view);
+                // Attaching the view starts CEF browser creation. Seed its
+                // viewport from the laid-out content panel before that happens.
+                let viewport = self.controls.content.size();
+                if viewport.width > 0 && viewport.height > 0 {
+                    child.set_size(Some(&viewport));
+                }
                 self.controls.content.add_child_view(Some(&mut child));
                 if view.browser().is_some() {
                     self.resources.sleeping.remove(&id);
@@ -266,6 +316,10 @@ impl Shell {
             Message::ThemeChanged => {
                 self.controls.apply_theme(&self.window, self.session.theme);
                 self.paint();
+            }
+            Message::Startup => {
+                self.window.layout();
+                self.show();
             }
             Message::Shutdown => {
                 self.shutdown();
@@ -509,7 +563,7 @@ pub fn open(session: Session, start: &str) -> bool {
     };
     window.set_title(Some(&CefString::from("Rust Browser")));
     controls.apply_theme(&window, session.theme);
-    let mut shell = Shell {
+    let shell = Shell {
         resources: Manager::new(),
         window,
         controls,
@@ -522,10 +576,12 @@ pub fn open(session: Session, start: &str) -> bool {
         destroyed: false,
         error: String::new(),
     };
-    shell.show();
     shell.window.show();
     resources::schedule();
     SHELL.with_borrow_mut(|slot| *slot = Some(shell));
+    // Let the native window be shown at its initial display scale before
+    // attaching the first browser view and starting its navigation.
+    post(Message::Startup);
     #[cfg(feature = "tab-smoke")]
     if crate::is_fixture_url(start) {
         smoke::start();
@@ -546,6 +602,29 @@ pub fn finish() -> Option<Session> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn centers_initial_window_in_the_selected_monitor_work_area() {
+        let centered = centered_window(Rect {
+            x: -1920,
+            y: 40,
+            width: 1920,
+            height: 1040,
+        });
+        assert_eq!((centered.x, centered.y), (-1510, 180));
+        assert_eq!((centered.width, centered.height), (1100, 760));
+        let compact = centered_window(Rect {
+            x: 900,
+            y: -100,
+            width: 960,
+            height: 700,
+        });
+        assert_eq!(
+            (compact.x, compact.y, compact.width, compact.height),
+            (900, -100, 960, 700)
+        );
+        assert_eq!(centered_window(Rect::default()).width, 0);
+    }
 
     #[test]
     fn pending_activity_blocks_sleep_until_all_invalidations_are_processed() {
