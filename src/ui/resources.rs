@@ -102,6 +102,8 @@ impl Shell {
             "[Z] "
         } else if !self.live.contains_key(&tab.id) {
             "[-] "
+        } else if tab.pinned {
+            "[•] "
         } else if tab.protected {
             "[P] "
         } else if self.live[&tab.id].loading {
@@ -191,13 +193,13 @@ impl Shell {
                 p.activity.allowed = false;
             }
         } else if event_pending(id)
-            || self.session.active().protected
+            || (self.session.active().protected || self.session.active().pinned)
             || self.resources.pending.contains_key(&id)
             || self.live.get(&id).is_none_or(|p| !p.can_sleep())
         {
             self.error =
                 "Sleep unavailable for protected, busy, interacted or unavailable pages.".into();
-        } else if manual && self.session.tabs.len() < 2 {
+        } else if manual && self.session.workspace_tabs().count() < 2 {
             self.error = "Open another tab before sleeping this one.".into();
         } else if !confirmed {
             self.resources.confirm = Some((id, manual));
@@ -227,7 +229,7 @@ impl Shell {
                 .tabs
                 .iter()
                 .find(|t| t.id == id)
-                .is_none_or(|t| t.protected)
+                .is_none_or(|t| t.protected || t.pinned)
         {
             return;
         }
@@ -278,7 +280,7 @@ impl Shell {
                     id: tab.id,
                     active: tab.id == self.session.active,
                     loading: p.loading,
-                    protected: tab.protected,
+                    protected: tab.protected || tab.pinned,
                     consented: p.activity.allowed && p.can_sleep(),
                     media: p.activity.capture,
                     idle: p.activity.hidden.elapsed(),

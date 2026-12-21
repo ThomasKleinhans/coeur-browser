@@ -5,7 +5,7 @@ use crate::core::Theme;
 pub(super) const UI_FONT: &str = "Segoe UI, 13px";
 pub(super) const PADDING: i32 = 8;
 pub(super) const GAP: i32 = 4;
-pub(super) const SIDEBAR_ITEM_WIDTH: i32 = 218;
+pub(super) const SIDEBAR_ITEM_WIDTH: i32 = 222;
 pub(super) const TAB_HEIGHT: i32 = 32;
 
 pub(super) struct Palette {
@@ -31,13 +31,13 @@ impl Palette {
                 selected: 0xffc7e6da,
             },
             Theme::Dark => Self {
-                base: 0xff172522,
-                sidebar: 0xff20342f,
-                field: 0xff111e1b,
-                text: 0xffedf8f4,
-                muted: 0xffbccec6,
-                accent: 0xff7ddfba,
-                selected: 0xff31594b,
+                base: 0xff291b20,
+                sidebar: 0xff2a1b20,
+                field: 0xff38292e,
+                text: 0xfff2dfe4,
+                muted: 0xffbd99a3,
+                accent: 0xffdf8fa9,
+                selected: 0xff49383e,
             },
         }
     }

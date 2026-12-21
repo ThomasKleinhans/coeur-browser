@@ -268,8 +268,7 @@ impl Shell {
         let tab = self.session.active();
         let tabs: Vec<_> = self
             .session
-            .tabs
-            .iter()
+            .workspace_tabs()
             .map(|t| (t.id, self.tab_label(t)))
             .collect();
         let page = self.live.get(&tab.id);
@@ -281,6 +280,7 @@ impl Shell {
         if let Some(text) = warning {
             status = text;
         }
+        self.controls.update_productivity(&self.session);
         self.controls.update(
             &tabs,
             tab.id,
@@ -434,6 +434,7 @@ impl Shell {
             }
             Select(key) => {
                 if self.session.select(key) {
+                    self.controls.dismiss_palette();
                     self.show();
                 }
             }
@@ -446,15 +447,94 @@ impl Shell {
                     self.show();
                 }
             }
-            Close if self.session.tabs.len() == 1 => self.window.close(),
-            Close => {
-                self.resources.sleeping.remove(&id);
-                self.resources.pending.remove(&id);
-                if let Some(host) = browser.and_then(|b| b.host()) {
-                    self.shutdown_request = None;
-                    host.close_browser(0);
+            Close => self.close_tab(id),
+            CloseTab(tab) => self.close_tab(tab),
+            Workspace(workspace) => {
+                if self.session.open_workspace(workspace, &self.start) {
+                    self.show();
+                }
+            }
+            CycleWorkspace(step) => {
+                let workspace = self.session.next_workspace(step);
+                if self.session.open_workspace(workspace, &self.start) {
+                    self.show();
+                }
+            }
+            NewWorkspace => {
+                if self.session.add_workspace(&self.start) {
+                    self.show();
+                    self.controls.focus();
                 } else {
-                    self.session.close(id);
+                    self.error = "Limite de six espaces atteinte.".into();
+                    self.paint();
+                }
+            }
+            MoveWorkspace => {
+                let workspace = self.session.next_workspace(1);
+                if workspace == self.session.current_workspace() {
+                    self.error = "Créez un second espace pour déplacer cet onglet.".into();
+                } else {
+                    self.session.move_active(workspace);
+                    self.error.clear();
+                }
+                self.paint();
+            }
+            RenameWorkspace(name) => {
+                self.session.rename_workspace(&name);
+                self.paint();
+            }
+            ReorderWorkspace(step) => {
+                self.session.reorder_workspace(step);
+                self.paint();
+            }
+            ReorderTab(step) => {
+                self.session.reorder_tab(step);
+                self.paint();
+            }
+            Pin => {
+                self.session.toggle_pin();
+                if let Some(page) = self.live.get_mut(&id) {
+                    page.activity.allowed = false;
+                }
+                self.paint();
+            }
+            Favorite => {
+                self.session.toggle_favorite();
+                self.paint();
+            }
+            Compact => {
+                self.session.compact = !self.session.compact;
+                self.paint();
+            }
+            Palette => {
+                self.controls.toggle_palette();
+                self.paint();
+            }
+            PaletteQuery(query) => {
+                self.controls.query(query);
+                self.paint();
+            }
+            PaletteMode(text) => {
+                self.controls.palette_mode(&text);
+                self.paint();
+            }
+            PaletteRun(query) => {
+                if let Some(name) = query.trim().strip_prefix("renommer ") {
+                    self.controls.dismiss_palette();
+                    self.apply(RenameWorkspace(name.to_owned()));
+                    self.controls.focus();
+                } else if let Some(target) = self.controls.first_result(&self.session, &query) {
+                    self.controls.dismiss_palette();
+                    match target {
+                        crate::controls::ResultAction::Select(id) => self.apply(Select(id)),
+                        crate::controls::ResultAction::Open(url) => self.apply(OpenSaved(url)),
+                    }
+                }
+            }
+            OpenSaved(url) => {
+                if core::safe_url(&url) {
+                    self.controls.dismiss_palette();
+                    self.session.new_tab(url);
                     self.show();
                 }
             }
@@ -493,6 +573,32 @@ impl Shell {
                         _ => b.stop_load(),
                     }
                 }
+            }
+        }
+    }
+
+    fn close_tab(&mut self, id: Id) {
+        if self.session.tabs.len() == 1 && id == self.session.active {
+            self.window.close();
+            return;
+        }
+        let selected = id == self.session.active;
+        self.resources.sleeping.remove(&id);
+        self.resources.pending.remove(&id);
+        if let Some(host) = self
+            .live
+            .get(&id)
+            .and_then(|page| page.view.browser())
+            .and_then(|b| b.host())
+        {
+            self.shutdown_request = None;
+            host.close_browser(0);
+        } else {
+            self.session.close(id);
+            if selected {
+                self.show();
+            } else {
+                self.paint();
             }
         }
     }
@@ -540,6 +646,9 @@ impl Shell {
                 page.loading = loading;
                 page.back = back;
                 page.forward = forward;
+                if !loading && page.notice.is_empty() {
+                    self.session.record_visit(id);
+                }
             }
             Event::Error(error) => page.notice = error,
             Event::Crashed => {

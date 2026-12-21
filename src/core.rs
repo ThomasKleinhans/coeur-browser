@@ -6,6 +6,9 @@ use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use url::Url;
 
+mod productivity;
+pub use productivity::{MAX_WORKSPACES, PageRecord, Workspace, clean_label};
+
 pub type Id = u64;
 
 #[derive(Debug)]
@@ -27,6 +30,22 @@ pub enum Command {
     Protect,
     Settings,
     ToggleTheme,
+    CloseTab(Id),
+    Workspace(Id),
+    NewWorkspace,
+    CycleWorkspace(isize),
+    MoveWorkspace,
+    RenameWorkspace(String),
+    ReorderWorkspace(isize),
+    ReorderTab(isize),
+    Pin,
+    Favorite,
+    Compact,
+    Palette,
+    PaletteQuery(String),
+    PaletteMode(String),
+    PaletteRun(String),
+    OpenSaved(String),
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -36,6 +55,10 @@ pub struct Tab {
     pub title: String,
     #[serde(default)]
     pub protected: bool,
+    #[serde(default)]
+    pub workspace: Id,
+    #[serde(default)]
+    pub pinned: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
@@ -62,8 +85,16 @@ pub struct Session {
     pub active: Id,
     #[serde(default)]
     pub theme: Theme,
+    #[serde(default = "productivity::initial_workspaces")]
+    pub workspaces: Vec<Workspace>,
+    #[serde(default)]
+    pub favorites: Vec<PageRecord>,
+    #[serde(default)]
+    pub history: Vec<PageRecord>,
+    #[serde(default)]
+    pub compact: bool,
     next_id: Id,
-    #[serde(skip)]
+    #[serde(default)]
     closed: VecDeque<(usize, Tab)>,
 }
 
@@ -79,6 +110,10 @@ impl Session {
             tabs: Vec::new(),
             active: 0,
             theme: Theme::default(),
+            workspaces: productivity::initial_workspaces(),
+            favorites: Vec::new(),
+            history: Vec::new(),
+            compact: false,
             next_id: 1,
             closed: VecDeque::new(),
         };
@@ -100,11 +135,12 @@ impl Session {
             return Err("Session exceeds the storage size limit".to_owned());
         }
         let bytes = crate::storage::unprotect(&bytes)?;
-        let session: Self =
+        let mut session: Self =
             serde_json::from_slice(&bytes).map_err(|_| "Session data is unreadable".to_owned())?;
         if !session.valid() {
             return Err("Session contains invalid tab data".to_owned());
         }
+        session.select(session.active);
         Ok(session)
     }
 
@@ -143,9 +179,11 @@ impl Session {
         let mut ids = HashSet::with_capacity(self.tabs.len());
         self.next_id > 0
             && self.next_id <= u64::MAX / 2
+            && self.valid_productivity()
             && self.tabs.iter().all(|tab| {
                 tab.id > 0 && tab.id < self.next_id && ids.insert(tab.id) && safe_url(&tab.url)
             })
+            && self.closed.iter().all(|(_, tab)| ids.insert(tab.id))
             && if self.tabs.is_empty() {
                 self.active == 0
             } else {
@@ -154,6 +192,10 @@ impl Session {
     }
 
     pub fn new_tab(&mut self, url: String) -> Id {
+        self.new_in_workspace(url, self.current_workspace())
+    }
+
+    fn new_in_workspace(&mut self, url: String, workspace: Id) -> Id {
         let id = self.next_id;
         self.next_id += 1;
         self.tabs.push(Tab {
@@ -161,49 +203,78 @@ impl Session {
             url,
             title: String::new(),
             protected: false,
+            workspace,
+            pinned: false,
         });
-        self.active = id;
+        self.select(id);
         id
     }
 
     pub fn select(&mut self, id: Id) -> bool {
-        if self.tabs.iter().any(|tab| tab.id == id) {
-            self.active = id;
-            true
-        } else {
-            false
+        let Some(tab) = self.tabs.iter().find(|tab| tab.id == id) else {
+            return false;
+        };
+        if let Some(workspace) = self.workspaces.iter_mut().find(|w| w.id == tab.workspace) {
+            workspace.selected = id;
         }
+        self.active = id;
+        true
     }
 
     pub fn close(&mut self, id: Id) {
         let Some(index) = self.tabs.iter().position(|tab| tab.id == id) else {
             return;
         };
-        self.closed.push_back((index, self.tabs.remove(index)));
+        let removed = self.tabs.remove(index);
+        let workspace = removed.workspace;
+        self.closed.push_back((index, removed));
         if self.closed.len() > MAX_RECENTLY_CLOSED {
             self.closed.pop_front();
         }
         if self.active == id {
-            self.active = self
-                .tabs
-                .get(index)
-                .or_else(|| self.tabs.last())
-                .map_or(0, |tab| tab.id);
+            let next_in_workspace = self.tabs[index..]
+                .iter()
+                .find(|t| t.workspace == workspace)
+                .or_else(|| {
+                    self.tabs[..index]
+                        .iter()
+                        .rev()
+                        .find(|t| t.workspace == workspace)
+                });
+            let next = next_in_workspace
+                .or_else(|| {
+                    self.workspaces
+                        .iter()
+                        .filter(|w| w.id != workspace)
+                        .find_map(|w| {
+                            self.tabs
+                                .iter()
+                                .find(|t| t.workspace == w.id && t.id == w.selected)
+                                .or_else(|| self.tabs.iter().find(|t| t.workspace == w.id))
+                        })
+                })
+                .map(|t| t.id);
+            if let Some(next) = next {
+                self.select(next);
+            } else {
+                self.active = 0;
+            }
         }
     }
 
     pub fn reopen(&mut self) -> Option<Id> {
         let (index, tab) = self.closed.pop_back()?;
-        self.active = tab.id;
+        let id = tab.id;
         self.tabs.insert(index.min(self.tabs.len()), tab);
-        Some(self.active)
+        self.select(id);
+        Some(id)
     }
 
     pub fn cycle(&mut self, delta: isize) {
-        if let Some(index) = self.tabs.iter().position(|tab| tab.id == self.active) {
-            let count = self.tabs.len() as isize;
-            let position = (index as isize + delta.rem_euclid(count)).rem_euclid(count);
-            self.active = self.tabs[position as usize].id;
+        let order: Vec<_> = self.workspace_tabs().map(|t| t.id).collect();
+        if let Some(index) = order.iter().position(|id| *id == self.active) {
+            let position = (index as isize + delta).rem_euclid(order.len() as isize);
+            self.select(order[position as usize]);
         }
     }
 
