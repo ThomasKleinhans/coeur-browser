@@ -139,14 +139,11 @@ The Windows entry point uses CEF's matching sandbox-enabled bootstrap executable
 - Restored background tabs initially use only session metadata. A live background view keeps its Chromium state until closed or discarded. This release implements discard and reload. Multi-window support, extensions, private browsing mode, and synchronization are not available.
 - Web compatibility, hardware acceleration across drivers, IME, accessibility, and mixed-DPI behavior need broader coverage.
 
-## Continuous integration and releases
+## Contributing and releases
 
-Every push to `main` and every pull request is formatted, linted, tested, built and launched once on Windows by [GitHub Actions](.github/workflows/ci.yml). To publish a version:
+Every push to `main` and every pull request is formatted, linted, tested, built and launched once on Windows by [GitHub Actions](.github/workflows/ci.yml). Pushing a version tag publishes a release with the Windows zip, its SHA-256 checksum and the changelog section.
 
-1. Set `version` in `Cargo.toml`, run `cargo check` to update `Cargo.lock`, and add a `## <version>` section to `CHANGELOG.md`. Commit and push.
-2. Push a matching tag, for example `git tag v0.0.5` then `git push origin v0.0.5`.
-
-The [release workflow](.github/workflows/release.yml) runs the checks again, then creates the GitHub release with the zip, its SHA-256 checksum and the changelog section. It stops if the tag and `Cargo.toml` disagree.
+See [CONTRIBUTING.md](CONTRIBUTING.md) to propose a change or publish a version.
 
 ## License
 
