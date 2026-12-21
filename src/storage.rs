@@ -76,10 +76,10 @@ pub fn report_failure(window_failed: bool) {
                 )
             } else {
                 w!(
-                    "Rust Browser could not load or save your tabs. Check the Windows account, free disk space and profile access. To start fresh, close the browser and move tabs.dat to a safe backup location in your profile."
+                    "Coeur Browser could not load or save your tabs. Check the Windows account, free disk space and profile access. To start fresh, close the browser and move tabs.dat to a safe backup location in your profile."
                 )
             },
-            w!("Rust Browser — Startup or shutdown error"),
+            w!("Coeur Browser — Startup or shutdown error"),
             MB_OK | MB_ICONERROR,
         );
     }

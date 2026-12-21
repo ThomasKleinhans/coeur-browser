@@ -9,15 +9,32 @@ use crate::{
     core::{Command, Theme},
     ui::command,
 };
+mod address;
+mod art;
 mod design;
 mod productivity;
+mod tabs;
+mod text_mask;
+use address::Address;
+use art::{Caption, Fills, Glyph, Icon};
 use design::*;
 use productivity::Productivity;
+use tabs::{RowChrome, Shape, Tabs, Tiles};
+
+pub(crate) use design::site;
 pub(crate) use productivity::ResultAction;
+pub(crate) use tabs::TabItem;
 
-const TABS_PER_PAGE: usize = 7;
+/// State of the selected page.
+#[derive(Default)]
+pub struct PageState<'a> {
+    pub status: &'a str,
+    pub loading: bool,
+    pub back: bool,
+    pub forward: bool,
+}
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum Action {
     New,
     Close,
@@ -48,6 +65,10 @@ enum Action {
     Favorites,
     History,
     Rename,
+    MinimizeWindow,
+    MaximizeWindow,
+    CloseWindow,
+    Menu,
 }
 
 impl Action {
@@ -82,6 +103,10 @@ impl Action {
             Self::Favorites => Command::PaletteMode("favoris:".into()),
             Self::History => Command::PaletteMode("historique:".into()),
             Self::Rename => Command::PaletteMode("renommer ".into()),
+            Self::MinimizeWindow => Command::MinimizeWindow,
+            Self::MaximizeWindow => Command::MaximizeWindow,
+            Self::CloseWindow => Command::CloseWindow,
+            Self::Menu => Command::Menu,
         });
     }
 }
@@ -94,17 +119,30 @@ enum ButtonAction {
     Workspace(Rc<Cell<Option<u64>>>),
     CloseTab(Rc<Cell<Option<u64>>>),
     Search(Rc<RefCell<Option<ResultAction>>>),
+    /// A favourite URL, or an empty slot that adds the current page.
+    Tile(Rc<RefCell<Option<String>>>),
     Load(Rc<Cell<bool>>),
 }
 
 wrap_button_delegate! {
     struct Pressed {
         action: ButtonAction,
+        chrome: Option<(Rc<RowChrome>, u8)>,
     }
 
-    impl ViewDelegate {}
+    impl ViewDelegate {
+        fn on_theme_changed(&self, view: Option<&mut View>) {
+            if let Some(view) = view { view.set_background_color(0); }
+        }
+    }
 
     impl ButtonDelegate {
+        fn on_button_state_changed(&self, button: Option<&mut Button>) {
+            if let (Some((chrome, role)), Some(button)) = (&self.chrome, button) {
+                chrome.pointed(*role, matches!(button.state(), ButtonState::HOVERED | ButtonState::PRESSED));
+            }
+        }
+
         fn on_button_pressed(&self, _button: Option<&mut Button>) {
             match &self.action {
                 ButtonAction::Readout => {},
@@ -127,6 +165,12 @@ wrap_button_delegate! {
                         None => {}
                     }
                 }
+                ButtonAction::Tile(target) => {
+                    command(match target.borrow().as_ref() {
+                        Some(url) => Command::OpenFavorite(url.clone()),
+                        None => Command::Favorite,
+                    });
+                }
                 ButtonAction::Load(loading) => {
                     command(if loading.get() { Command::Stop } else { Command::Reload });
                 }
@@ -135,72 +179,8 @@ wrap_button_delegate! {
     }
 }
 
-#[derive(Default)]
-struct AddressState {
-    url: RefCell<String>,
-    editing: Cell<bool>,
-}
-
-impl AddressState {
-    fn reset(&self, field: &Textfield) {
-        self.editing.set(false);
-        let text = CefString::from(self.url.borrow().as_str());
-        field.set_text(Some(&text));
-    }
-}
-
 fn field_text(field: &Textfield) -> String {
     CefString::from(&field.text()).to_string()
-}
-
-wrap_textfield_delegate! {
-    struct AddressDelegate {
-        state: Rc<AddressState>,
-    }
-
-    impl ViewDelegate {
-        fn on_blur(&self, view: Option<&mut View>) {
-            if self.state.editing.get() && let Some(field) = view.and_then(|view| view.as_textfield()) {
-                self.state.reset(&field);
-            }
-        }
-    }
-
-    impl TextfieldDelegate {
-        fn on_keyboard_event(
-            &self,
-            field: Option<&mut Textfield>,
-            event: Option<&KeyboardInputEvent>,
-        ) -> i32 {
-            let (Some(field), Some(event)) = (field, event) else {
-                return 0;
-            };
-            if !matches!(event.type_, KeyEventType::RAWKEYDOWN | KeyEventType::KEYDOWN) {
-                return 0;
-            }
-            match event.windows_key_code {
-                0x0d => {
-                    let input = field_text(field);
-                    self.state.reset(field);
-                    command(Command::Go(input));
-                    1
-                }
-                0x1b if self.state.editing.get() => {
-                    self.state.reset(field);
-                    field.select_all(0);
-                    1
-                }
-                _ => 0,
-            }
-        }
-
-        fn on_after_user_action(&self, field: Option<&mut Textfield>) {
-            if let Some(field) = field {
-                let value = field_text(field);
-                self.state.editing.set(value != *self.state.url.borrow());
-            }
-        }
-    }
 }
 
 struct TabButton {
@@ -231,48 +211,171 @@ impl TabButton {
     }
 }
 
-pub struct Controls {
-    pub content: Panel,
-    sidebar: Panel,
-    productivity: Productivity,
-    favorite: LabelButton,
-    tab_rows: Vec<(Panel, LabelButton)>,
-    tiles: Vec<LabelButton>,
-    tile_panels: Vec<Panel>,
-    navigation_gap: Panel,
-    page_panel: Panel,
-    settings: Panel,
-    settings_button: LabelButton,
-    theme_button: LabelButton,
-    theme: Cell<Theme>,
-    connection: LabelButton,
-    rendered_tabs: RefCell<Option<TabPage>>,
-    buttons: Vec<LabelButton>,
-
-    slots: Vec<TabButton>,
-    earlier: TabButton,
-    later: TabButton,
-    address: Textfield,
-    address_state: Rc<AddressState>,
-    active: Cell<Option<u64>>,
+/// Sidebar, back, forward and reload. The sidebar and the compact top bar each
+/// have one, because a native view has a single parent.
+struct Navigation {
+    panel: Panel,
+    drag_space: Option<Panel>,
+    toggle: LabelButton,
     back: LabelButton,
     forward: LabelButton,
     load: LabelButton,
+}
+
+impl Navigation {
+    fn install(compact: bool, loading: &Rc<Cell<bool>>) -> Option<Self> {
+        let width = if compact { 142 } else { ROW_WIDTH };
+        let panel = sized(Rc::new(Cell::new(width)), BAR_HEIGHT)?;
+        let layout = stack_layout(&panel, true, edges(0, 0, 0, 0), 2, AxisAlignment::CENTER)?;
+        let control = |name, action| icon_control(name, action, 32, 32);
+        let toggle = control(
+            if compact {
+                "Afficher la barre latérale (Ctrl+Maj+B)"
+            } else {
+                "Masquer la barre latérale (Ctrl+Maj+B)"
+            },
+            ButtonAction::Fixed(Action::Compact),
+        )?;
+        let back = control(
+            "Page précédente (Alt+Gauche)",
+            ButtonAction::Fixed(Action::Back),
+        )?;
+        let forward = control(
+            "Page suivante (Alt+Droite)",
+            ButtonAction::Fixed(Action::Forward),
+        )?;
+        let load = control("Actualiser (Ctrl+R)", ButtonAction::Load(loading.clone()))?;
+        add_button(&panel, &toggle);
+        let drag_space = if compact {
+            None
+        } else {
+            let space = sized(Rc::new(Cell::new(0)), BAR_HEIGHT)?;
+            add_flex(&panel, &layout, &space);
+            Some(space)
+        };
+        for button in [&back, &forward, &load] {
+            add_button(&panel, button);
+        }
+        Some(Self {
+            panel,
+            drag_space,
+            toggle,
+            back,
+            forward,
+            load,
+        })
+    }
+
+    fn theme(&self, colors: &Palette) {
+        for (button, icon) in [
+            (&self.toggle, Icon::Sidebar),
+            (&self.back, Icon::Back),
+            (&self.forward, Icon::Forward),
+        ] {
+            set_icon(button, icon, 17.0, (32, 32), 8.0, colors, colors.text);
+        }
+    }
+
+    fn show_loading(&self, loading: bool, colors: &Palette) {
+        let (icon, name) = if loading {
+            (Icon::Close, "Arrêter le chargement")
+        } else {
+            (Icon::Reload, "Actualiser (Ctrl+R)")
+        };
+        let button = &self.load;
+        set_icon(button, icon, 16.0, (32, 32), 8.0, colors, colors.text);
+        label(button, "", name);
+        button.set_tooltip_text(Some(&CefString::from(name)));
+    }
+}
+
+const MENU_START: i32 = 2000;
+const MENU: &[(&str, Action)] = &[
+    ("Rechercher et commander", Action::Palette),
+    ("Favoris", Action::Favorites),
+    ("Historique", Action::History),
+    ("Changer de thème", Action::ToggleTheme),
+    ("Réglages (Ctrl+,)", Action::Settings),
+];
+
+wrap_menu_model_delegate! {
+    struct MenuCommands {}
+    impl MenuModelDelegate {
+        fn execute_command(&self, _menu: Option<&mut MenuModel>, id: i32, _flags: EventFlags) {
+            let entry = id
+                .checked_sub(MENU_START)
+                .and_then(|index| usize::try_from(index).ok())
+                .and_then(|index| MENU.get(index));
+            if let Some((_, action)) = entry {
+                action.run();
+            }
+        }
+    }
+}
+
+fn page_menu() -> Option<MenuModel> {
+    let menu = menu_model_create(Some(&mut MenuCommands::new()))?;
+    let empty = MENU_START - 1;
+    menu.add_item(empty, Some(&CefString::from("Aucune extension installée")));
+    menu.set_enabled(empty, 0);
+    for (index, (name, action)) in MENU.iter().enumerate() {
+        if matches!(action, Action::Palette | Action::ToggleTheme) {
+            menu.add_separator();
+        }
+        let id = MENU_START + index as i32;
+        menu.add_item(id, Some(&CefString::from(*name)));
+        // Shown next to the label. The window handles the keys. The toolkit
+        // spells the comma of the settings shortcut out, so its label has it.
+        if let Some(shortcut) = SHORTCUTS
+            .iter()
+            .find(|entry| entry.action == *action && entry.key != 0xbc)
+        {
+            menu.set_accelerator(
+                id,
+                shortcut.key,
+                i32::from(shortcut.shift),
+                i32::from(shortcut.ctrl),
+                i32::from(shortcut.alt),
+            );
+        }
+    }
+    Some(menu)
+}
+
+pub struct Controls {
+    pub content: Panel,
+    frame: Panel,
+    outline: Rc<Cell<u32>>,
+    sidebar: Panel,
+    navigation: [Navigation; 2],
+    address: Address,
+    tiles: Tiles,
+    tabs: Tabs,
+    productivity: Productivity,
+    favorite: LabelButton,
+    favorite_state: Cell<Option<bool>>,
+    menu_button: LabelButton,
+    menu: MenuModel,
+    divider: LabelButton,
+    captions: [LabelButton; 3],
+    maximized: Cell<Option<bool>>,
+    drag_space: Panel,
+    corners: Vec<(OverlayController, LabelButton)>,
+    last_geometry: Cell<Option<(i32, i32, i32, i32)>>,
+    settings: Panel,
+    theme_button: LabelButton,
+    look: Cell<Option<(Theme, u64)>>,
+    palette: Cell<Palette>,
+    buttons: Vec<LabelButton>,
+    active: Cell<Option<u64>>,
     loading: Rc<Cell<bool>>,
+    loading_shown: Cell<Option<bool>>,
     resource_summary: LabelButton,
     allow_sleep: LabelButton,
     sleep: LabelButton,
     protect: LabelButton,
     resource_actions: Cell<Option<ResourceActions>>,
     status: LabelButton,
-}
-
-#[derive(PartialEq, Eq)]
-struct TabPage {
-    active: u64,
-    start: usize,
-    total: usize,
-    tabs: Vec<(u64, String)>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -283,52 +386,180 @@ struct ResourceActions {
 }
 
 fn button(label: &str, action: ButtonAction) -> Option<LabelButton> {
-    let mut delegate = Pressed::new(action);
+    button_with_chrome(label, action, None)
+}
+
+fn button_with_chrome(
+    label: &str,
+    action: ButtonAction,
+    chrome: Option<(Rc<RowChrome>, u8)>,
+) -> Option<LabelButton> {
+    let mut delegate = Pressed::new(action, chrome);
     let button = label_button_create(Some(&mut delegate), Some(&CefString::from(label)))?;
     button.set_ink_drop_enabled(1);
     button.set_font_list(Some(&CefString::from(UI_FONT)));
     Some(button)
 }
 
-fn group(horizontal: bool, padding: i32) -> Option<(Panel, BoxLayout)> {
-    let panel = panel_create(None)?;
-    let layout = group_layout(&panel, horizontal, padding)?;
+/// Fixes the size and removes the toolkit padding, so images fill the button.
+fn bare(control: &LabelButton, width: i32, height: i32) {
+    control.set_ink_drop_enabled(0);
+    control.set_horizontal_alignment(HorizontalAlignment::CENTER);
+    control.set_insets(Some(&Insets::default()));
+    control.set_minimum_size(Some(&Size { width, height }));
+    control.set_maximum_size(Some(&Size { width, height }));
+}
+
+fn icon_control(name: &str, action: ButtonAction, width: i32, height: i32) -> Option<LabelButton> {
+    let control = button("", action)?;
+    bare(&control, width, height);
+    label(&control, "", name);
+    control.set_tooltip_text(Some(&CefString::from(name)));
+    Some(control)
+}
+
+fn set_icon(
+    button: &LabelButton,
+    icon: Icon,
+    size: f32,
+    (width, height): (i32, i32),
+    radius: f32,
+    colors: &Palette,
+    color: u32,
+) {
+    let draw = |fill, color| {
+        art::Surface {
+            width,
+            height,
+            radius,
+            fill,
+            edge: 0,
+        }
+        .with(Glyph::Icon(icon), size, color)
+    };
+    art::set_states(button, colors.controls(), |fill| draw(fill, color));
+    button.set_image(ButtonState::DISABLED, draw(0, colors.disabled()).as_mut());
+}
+
+fn set_text(button: &LabelButton, color: u32) {
+    for state in [
+        ButtonState::NORMAL,
+        ButtonState::HOVERED,
+        ButtonState::PRESSED,
+    ] {
+        button.set_text_color(state, color);
+    }
+}
+
+fn image_surface() -> Option<LabelButton> {
+    let surface = button("", ButtonAction::Readout)?;
+    surface.set_focusable(0);
+    surface.set_enabled(0);
+    surface.set_ink_drop_enabled(0);
+    surface.set_insets(Some(&Insets::default()));
+    surface.set_horizontal_alignment(HorizontalAlignment::CENTER);
+    Some(surface)
+}
+
+wrap_panel_delegate! {
+    struct Sized {
+        width: Rc<Cell<i32>>,
+        height: i32,
+        fill: Rc<Cell<u32>>,
+    }
+    impl ViewDelegate {
+        fn on_theme_changed(&self, view: Option<&mut View>) {
+            if let Some(view) = view { view.set_background_color(self.fill.get()); }
+        }
+        fn preferred_size(&self, _view: Option<&mut View>) -> Size {
+            Size { width: self.width.get(), height: self.height }
+        }
+    }
+    impl PanelDelegate {}
+}
+
+// The toolkit gives every view an opaque background when it joins a window or
+// when the theme changes. Views stacked over a fill restore their own there.
+wrap_panel_delegate! {
+    struct Backed { fill: u32 }
+    impl ViewDelegate {
+        fn on_theme_changed(&self, view: Option<&mut View>) {
+            if let Some(view) = view { view.set_background_color(self.fill); }
+        }
+    }
+    impl PanelDelegate {}
+}
+
+fn sized(width: Rc<Cell<i32>>, height: i32) -> Option<Panel> {
+    filled(width, height, Rc::default())
+}
+
+/// A panel of a given size whose background follows `fill`.
+fn filled(width: Rc<Cell<i32>>, height: i32, fill: Rc<Cell<u32>>) -> Option<Panel> {
+    panel_create(Some(&mut Sized::new(width, height, fill)))
+}
+
+/// Insets in CSS order.
+const fn edges(top: i32, right: i32, bottom: i32, left: i32) -> Insets {
+    Insets {
+        top,
+        left,
+        bottom,
+        right,
+    }
+}
+
+fn stack(
+    horizontal: bool,
+    insets: Insets,
+    gap: i32,
+    align: AxisAlignment,
+) -> Option<(Panel, BoxLayout)> {
+    let panel = panel_create(Some(&mut Backed::new(0)))?;
+    let layout = stack_layout(&panel, horizontal, insets, gap, align)?;
     Some((panel, layout))
 }
 
-fn group_layout(panel: &Panel, horizontal: bool, padding: i32) -> Option<BoxLayout> {
+fn stack_layout(
+    panel: &Panel,
+    horizontal: bool,
+    insets: Insets,
+    gap: i32,
+    align: AxisAlignment,
+) -> Option<BoxLayout> {
     panel.set_to_box_layout(Some(&BoxLayoutSettings {
         horizontal: i32::from(horizontal),
-        inside_border_insets: Insets {
-            top: padding,
-            left: padding,
-            bottom: padding,
-            right: padding,
-        },
-        between_child_spacing: GAP,
-        cross_axis_alignment: AxisAlignment::STRETCH,
+        inside_border_insets: insets,
+        between_child_spacing: gap,
+        cross_axis_alignment: align,
         ..Default::default()
     }))
 }
 
-wrap_panel_delegate! {
-    struct SidebarSize {}
-    impl ViewDelegate {
-        fn preferred_size(&self, _view: Option<&mut View>) -> Size {
-            Size { width: 272, height: 380 }
-        }
-    }
-    impl PanelDelegate {}
+fn group(horizontal: bool, padding: i32) -> Option<(Panel, BoxLayout)> {
+    let insets = edges(padding, padding, padding, padding);
+    stack(horizontal, insets, 4, AxisAlignment::STRETCH)
 }
 
-wrap_panel_delegate! {
-    struct NavigationGap {}
-    impl ViewDelegate {
-        fn preferred_size(&self, _view: Option<&mut View>) -> Size {
-            Size { width: 111, height: 1 }
-        }
+/// Bounds relative to the client area, for draggable regions and overlays.
+fn window_bounds(panel: &Panel, window: &Window) -> Rect {
+    let origin = window.client_area_bounds_in_screen();
+    let bounds = panel.bounds_in_screen();
+    Rect {
+        x: bounds.x - origin.x,
+        y: bounds.y - origin.y,
+        ..bounds
     }
-    impl PanelDelegate {}
+}
+
+fn add_flex(parent: &Panel, layout: &BoxLayout, child: &Panel) {
+    let mut view = View::from(child);
+    parent.add_child_view(Some(&mut view));
+    layout.set_flex_for_view(Some(&mut view), 1);
+}
+
+fn add_panel(parent: &Panel, child: &Panel) {
+    parent.add_child_view(Some(&mut View::from(child)));
 }
 
 fn add_button(panel: &Panel, button: &LabelButton) {
@@ -339,7 +570,7 @@ fn readout(name: &str) -> Option<LabelButton> {
     let field = button("", ButtonAction::Readout)?;
     field.set_focusable(0);
     field.set_enabled(0);
-    field.set_font_list(Some(&CefString::from(UI_FONT)));
+    field.set_insets(Some(&Insets::default()));
     field.set_horizontal_alignment(HorizontalAlignment::LEFT);
     field.set_accessible_name(Some(&CefString::from(name)));
     Some(field)
@@ -353,183 +584,118 @@ fn label(button: &LabelButton, text: &str, accessible_name: &str) {
 impl Controls {
     pub fn install(window: &Window) -> Option<Self> {
         let root = window.set_to_box_layout(Some(&BoxLayoutSettings {
+            horizontal: 1,
             cross_axis_alignment: AxisAlignment::STRETCH,
             ..Default::default()
         }))?;
-        let (frame, frame_layout) = group(true, PADDING)?;
-        let sidebar = panel_create(Some(&mut SidebarSize::new()))?;
-        let sidebar_layout = group_layout(&sidebar, false, PADDING)?;
-        let (body, layout) = group(false, 0)?;
-        let content = panel_create(None)?;
-        content.set_to_fill_layout()?;
-        let (navigation, navigation_layout) = group(true, PADDING)?;
-        let productivity = Productivity::install()?;
-        let earlier = TabButton::new("‹ Précédents")?;
-        let later = TabButton::new("Suivants ›")?;
-        let new_tab = button("＋  Nouvel onglet", ButtonAction::Fixed(Action::New))?;
-        new_tab.set_horizontal_alignment(HorizontalAlignment::LEFT);
-        let (quick, quick_layout) = group(true, 0)?;
-        let mut tiles = Vec::new();
-        let mut tile_panels = Vec::new();
-        for (glyph, name) in [
-            ("✉", "Courrier"),
-            ("▣", "Calendrier"),
-            ("♫", "Musique"),
-            ("▤", "Notes"),
-        ] {
-            let tile = button(glyph, ButtonAction::Readout)?;
-            label(&tile, glyph, &format!("{name} · indisponible"));
-            tile.set_tooltip_text(Some(&CefString::from(
-                format!("{name} · indisponible").as_str(),
-            )));
-            tile.set_enabled(0);
-            tile.set_font_list(Some(&CefString::from("Segoe UI Symbol, 19px")));
-            tile.set_minimum_size(Some(&Size {
-                width: 48,
-                height: 48,
-            }));
-            let cell = panel_create(None)?;
-            cell.set_to_fill_layout()?;
-            cell.add_child_view(Some(&mut View::from(&tile)));
-            let mut view = View::from(&cell);
-            quick.add_child_view(Some(&mut view));
-            quick_layout.set_flex_for_view(Some(&mut view), 1);
-            tiles.push(tile);
-            tile_panels.push(cell);
-        }
-        sidebar.add_child_view(Some(&mut View::from(&quick)));
-        add_button(&sidebar, &new_tab);
-        let mut slots = Vec::with_capacity(TABS_PER_PAGE);
-        let mut tab_rows = Vec::with_capacity(TABS_PER_PAGE);
-        for _ in 0..TABS_PER_PAGE {
-            let slot = TabButton::new("")?;
-            let (row, row_layout) = group(true, 0)?;
-            slot.button
-                .set_horizontal_alignment(HorizontalAlignment::LEFT);
-            slot.button.set_minimum_size(Some(&Size {
-                width: SIDEBAR_ITEM_WIDTH,
-                height: TAB_HEIGHT,
-            }));
-            let close = button("×", ButtonAction::CloseTab(slot.target.clone()))?;
-            label(&close, "×", "Fermer cet onglet");
-            let mut view = View::from(&slot.button);
-            row.add_child_view(Some(&mut view));
-            row_layout.set_flex_for_view(Some(&mut view), 1);
-            add_button(&row, &close);
-            row.set_visible(0);
-            sidebar.add_child_view(Some(&mut View::from(&row)));
-            slots.push(slot);
-            tab_rows.push((row, close));
-        }
-        let (tab_pages, _) = group(true, 0)?;
-        add_button(&tab_pages, &earlier.button);
-        add_button(&tab_pages, &later.button);
-        sidebar.add_child_view(Some(&mut View::from(&tab_pages)));
-        let filler = panel_create(None)?;
-        let mut spacer = View::from(&filler);
-        sidebar.add_child_view(Some(&mut spacer));
-        sidebar_layout.set_flex_for_view(Some(&mut spacer), 1);
-        sidebar.add_child_view(Some(&mut View::from(&productivity.footer)));
-
-        let back = button("‹", ButtonAction::Fixed(Action::Back))?;
-        let forward = button("›", ButtonAction::Fixed(Action::Forward))?;
         let loading = Rc::new(Cell::new(false));
-        let load = button("↻", ButtonAction::Load(loading.clone()))?;
-        let address_state = Rc::new(AddressState::default());
-        let mut delegate = AddressDelegate::new(address_state.clone());
-        let address = textfield_create(Some(&mut delegate))?;
-        address.set_font_list(Some(&CefString::from(UI_FONT)));
-        address.set_placeholder_text(Some(&CefString::from("Enter a web address")));
-        address.set_accessible_name(Some(&CefString::from("Web address")));
+        let productivity = Productivity::install()?;
+        let navigation = [
+            Navigation::install(false, &loading)?,
+            Navigation::install(true, &loading)?,
+        ];
+        let tiles = Tiles::install()?;
+        let tabs = Tabs::install()?;
 
-        let compact = button("◫", ButtonAction::Fixed(Action::Compact))?;
-        label(&compact, "◫", "Afficher ou masquer la barre latérale");
-        add_button(&navigation, &compact);
-        let navigation_gap = panel_create(Some(&mut NavigationGap::new()))?;
-        navigation.add_child_view(Some(&mut View::from(&navigation_gap)));
-        label(&back, "‹", "Page précédente");
-        label(&forward, "›", "Page suivante");
-        label(&load, "↻", "Actualiser");
-        for button in [&back, &forward, &load] {
-            add_button(&navigation, button);
+        let sidebar = sized(Rc::new(Cell::new(SIDEBAR_WIDTH)), 380)?;
+        let sidebar_layout = stack_layout(
+            &sidebar,
+            false,
+            edges(6, 2, 10, 10),
+            14,
+            AxisAlignment::STRETCH,
+        )?;
+        for child in [&navigation[0].panel, &tiles.panel] {
+            add_panel(&sidebar, child);
         }
-        let connection = readout("Address scheme")?;
-        connection.set_minimum_size(Some(&Size {
-            width: 48,
-            height: TAB_HEIGHT,
-        }));
-        add_button(&navigation, &connection);
-        let mut address_view = View::from(&address);
-        navigation.add_child_view(Some(&mut address_view));
-        navigation_layout.set_flex_for_view(Some(&mut address_view), 1);
-        let favorite = button("☆", ButtonAction::Fixed(Action::Favorite))?;
-        let search = button("⌕", ButtonAction::Fixed(Action::Palette))?;
-        label(&search, "⌕", "Palette de commandes et recherche");
-        let split = button("◧", ButtonAction::Readout)?;
-        label(&split, "◧", "Vue scindée · indisponible");
-        split.set_enabled(0);
-        split.set_tooltip_text(Some(&CefString::from("Vue scindée · indisponible")));
-        let settings_button = button("⋯", ButtonAction::Fixed(Action::Settings))?;
-        label(&settings_button, "⋯", "Réglages");
-        for button in [&favorite, &search, &split, &settings_button] {
-            add_button(&navigation, button);
-        }
-        for button in [
-            &compact,
-            &back,
-            &forward,
-            &load,
-            &favorite,
-            &search,
-            &split,
-            &settings_button,
-        ] {
-            button.set_font_list(Some(&CefString::from("Segoe UI Symbol, 16px")));
-            button.set_minimum_size(Some(&Size {
-                width: 27,
-                height: 29,
-            }));
+        add_flex(&sidebar, &sidebar_layout, &tabs.panel);
+        add_panel(&sidebar, &productivity.footer);
+
+        let address = Address::install()?;
+        let favorite = icon_control(
+            "Ajouter aux favoris (Ctrl+D)",
+            ButtonAction::Fixed(Action::Favorite),
+            32,
+            32,
+        )?;
+        let menu_button = icon_control(
+            "Extensions et réglages",
+            ButtonAction::Fixed(Action::Menu),
+            32,
+            32,
+        )?;
+        let divider = image_surface()?;
+        bare(&divider, 13, 18);
+        let captions = [
+            ("Réduire", Action::MinimizeWindow),
+            ("Agrandir", Action::MaximizeWindow),
+            ("Fermer", Action::CloseWindow),
+        ]
+        .map(|(name, action)| icon_control(name, ButtonAction::Fixed(action), 46, BAR_HEIGHT));
+        let [Some(minimize), Some(maximize), Some(close)] = captions else {
+            return None;
+        };
+        let captions = [minimize, maximize, close];
+
+        let (top, top_layout) = stack(true, edges(0, 0, 0, 10), 0, AxisAlignment::CENTER)?;
+        add_panel(&top, &navigation[1].panel);
+        add_panel(&top, &address.panel);
+        let drag_space = sized(Rc::new(Cell::new(0)), BAR_HEIGHT)?;
+        add_flex(&top, &top_layout, &drag_space);
+        let (actions, _) = stack(true, edges(0, 0, 0, 0), 2, AxisAlignment::CENTER)?;
+        add_button(&actions, &favorite);
+        add_button(&actions, &menu_button);
+        add_panel(&top, &actions);
+        add_button(&top, &divider);
+        for caption in &captions {
+            add_button(&top, caption);
         }
 
-        let (settings, _) = group(true, PADDING)?;
+        let (settings, _) = group(true, 0)?;
         let theme_button = button("", ButtonAction::Fixed(Action::ToggleTheme))?;
-        add_button(&settings, &theme_button);
         let favorites = button("Favoris", ButtonAction::Fixed(Action::Favorites))?;
         let history = button("Historique", ButtonAction::Fixed(Action::History))?;
-        add_button(&settings, &favorites);
-        add_button(&settings, &history);
-
-        let (resources, _) = group(false, PADDING)?;
-        let resource_summary = readout("Browser resource usage")?;
-        resources.add_child_view(Some(&mut View::from(&resource_summary)));
-        let (actions, _) = group(true, 0)?;
-        let protect = button("Protect tab", ButtonAction::Fixed(Action::Protect))?;
-        let allow_sleep = button("Allow auto sleep", ButtonAction::Fixed(Action::AllowSleep))?;
-        let sleep = button("Sleep tab", ButtonAction::Fixed(Action::Sleep))?;
-        for button in [&protect, &allow_sleep, &sleep] {
-            add_button(&actions, button);
+        let close_settings = button("Fermer les réglages", ButtonAction::Fixed(Action::Settings))?;
+        for button in [&theme_button, &favorites, &history, &close_settings] {
+            add_button(&settings, button);
         }
-        resources.add_child_view(Some(&mut View::from(&actions)));
+        let resource_summary = readout("Ressources du navigateur")?;
+        let (sleep_actions, _) = group(true, 0)?;
+        let protect = button("", ButtonAction::Fixed(Action::Protect))?;
+        let allow_sleep = button("", ButtonAction::Fixed(Action::AllowSleep))?;
+        let sleep = button("", ButtonAction::Fixed(Action::Sleep))?;
+        for button in [&protect, &allow_sleep, &sleep] {
+            add_button(&sleep_actions, button);
+        }
+        let (settings_panel, _) = group(false, 8)?;
+        add_panel(&settings_panel, &settings);
+        add_button(&settings_panel, &resource_summary);
+        add_panel(&settings_panel, &sleep_actions);
+        settings_panel.set_visible(0);
         let status = readout("État de la page")?;
         status.set_visible(0);
-        let (settings_panel, _) = group(false, 0)?;
-        settings_panel.add_child_view(Some(&mut View::from(&settings)));
-        settings_panel.add_child_view(Some(&mut View::from(&resources)));
-        settings_panel.set_visible(0);
 
-        window.add_child_view(Some(&mut View::from(&navigation)));
-        let mut frame_view = View::from(&frame);
-        window.add_child_view(Some(&mut frame_view));
-        root.set_flex_for_view(Some(&mut frame_view), 1);
-        frame.add_child_view(Some(&mut View::from(&sidebar)));
-        let mut body_view = View::from(&body);
-        frame.add_child_view(Some(&mut body_view));
-        frame_layout.set_flex_for_view(Some(&mut body_view), 1);
-        for child in [&settings_panel, &productivity.palette, &content] {
-            body.add_child_view(Some(&mut View::from(child)));
-        }
-        body.add_child_view(Some(&mut View::from(&status)));
-        layout.set_flex_for_view(Some(&mut View::from(&content)), 1);
+        // The page outline is the frame's background, one pixel around it.
+        let outline = Rc::<Cell<u32>>::default();
+        let frame = filled(Rc::default(), 0, outline.clone())?;
+        let frame_layout =
+            stack_layout(&frame, false, edges(1, 1, 1, 1), 0, AxisAlignment::STRETCH)?;
+        let content = panel_create(None)?;
+        content.set_to_fill_layout()?;
+        add_flex(&frame, &frame_layout, &content);
+        let (body, body_layout) = stack(false, edges(0, 7, 7, 7), 0, AxisAlignment::STRETCH)?;
+        add_panel(&body, &settings_panel);
+        add_panel(&body, &productivity.palette);
+        add_flex(&body, &body_layout, &frame);
+        add_button(&body, &status);
+        let (column, column_layout) = stack(false, edges(0, 0, 0, 0), 0, AxisAlignment::STRETCH)?;
+        add_panel(&column, &top);
+        add_flex(&column, &column_layout, &body);
+
+        window.add_child_view(Some(&mut View::from(&sidebar)));
+        let mut view = View::from(&column);
+        window.add_child_view(Some(&mut view));
+        root.set_flex_for_view(Some(&mut view), 1);
         for (index, shortcut) in SHORTCUTS.iter().enumerate() {
             window.set_accelerator(
                 ACCELERATOR_START + index as i32,
@@ -541,55 +707,52 @@ impl Controls {
             );
         }
 
-        let buttons = [
-            &new_tab,
-            &compact,
-            &favorite,
-            &search,
-            &split,
-            &favorites,
-            &history,
-            &earlier.button,
-            &later.button,
-            &back,
-            &forward,
-            &load,
-            &settings_button,
-            &theme_button,
-            &protect,
-            &allow_sleep,
-            &sleep,
-        ]
-        .into_iter()
-        .cloned()
-        .collect();
+        let mut corners = Vec::with_capacity(4);
+        for _ in 0..4 {
+            let corner = image_surface()?;
+            bare(&corner, PAGE_RADIUS + 1, PAGE_RADIUS + 1);
+            let overlay =
+                window.add_overlay_view(Some(&mut View::from(&corner)), DockingMode::CUSTOM, 0)?;
+            corners.push((overlay, corner));
+        }
+
+        let buttons = vec![
+            theme_button.clone(),
+            favorites,
+            history,
+            close_settings,
+            protect.clone(),
+            allow_sleep.clone(),
+            sleep.clone(),
+        ];
         Some(Self {
-            buttons,
             content,
+            frame,
+            outline,
             sidebar,
-            settings: settings_panel,
+            navigation,
+            address,
+            tiles,
+            tabs,
             productivity,
             favorite,
-            tab_rows,
-            tiles,
-            tile_panels,
-            navigation_gap,
-            page_panel: tab_pages,
-            settings_button,
+            favorite_state: Cell::new(None),
+            menu_button,
+            menu: page_menu()?,
+            divider,
+            captions,
+            maximized: Cell::new(None),
+            drag_space,
+            corners,
+            last_geometry: Cell::new(None),
+            settings: settings_panel,
             theme_button,
-            theme: Cell::new(Theme::Light),
-            connection,
-            rendered_tabs: RefCell::new(None),
-            slots,
-            earlier,
-            later,
-            address,
-            address_state,
+            look: Cell::new(None),
+            palette: Cell::new(Palette::of(Theme::Dark, 0)),
+            buttons,
             active: Cell::new(None),
-            back,
-            forward,
-            load,
             loading,
+            loading_shown: Cell::new(None),
             resource_summary,
             allow_sleep,
             sleep,
@@ -599,59 +762,101 @@ impl Controls {
         })
     }
 
-    pub fn apply_theme(&self, window: &Window, theme: Theme) {
-        self.theme.set(theme);
-        let colors = Palette::of(theme);
+    /// Each workspace tints the whole shell, so this also runs when the
+    /// workspace changes. `force` reapplies colors the system has reset.
+    pub fn apply_theme(&self, window: &Window, theme: Theme, workspace: u64, force: bool) {
+        if self.look.replace(Some((theme, workspace))) == Some((theme, workspace)) && !force {
+            return;
+        }
+        let colors = Palette::of(theme, workspace);
+        self.palette.set(colors);
         colors.install(window);
-        self.sidebar.set_background_color(colors.sidebar);
-        self.address.set_background_color(colors.field);
+        window.set_background_color(colors.ground);
+        self.sidebar.set_background_color(colors.ground);
+        self.outline.set(colors.outline);
+        self.frame.set_background_color(colors.outline);
+        for navigation in &self.navigation {
+            navigation.theme(&colors);
+        }
+        self.address.theme(&colors);
+        self.tiles.theme();
+        self.tabs.theme(&colors);
         self.productivity.theme(&colors);
-        for (_, button) in &self.tab_rows {
-            colors.button(button);
-        }
-        for (index, tile) in self.tiles.iter().enumerate() {
-            self.tile_panels[index].set_background_color(colors.field);
-            tile.set_background_color(colors.field);
-            tile.set_text_color(
-                ButtonState::DISABLED,
-                [0xff8ca9d4, 0xffd69a88, 0xffb598d2, 0xff83b8a8][index],
+        set_icon(
+            &self.menu_button,
+            Icon::Extensions,
+            17.0,
+            (32, 32),
+            8.0,
+            &colors,
+            colors.text,
+        );
+        self.divider.set_image(
+            ButtonState::DISABLED,
+            art::divider(13, 18, colors.line).as_mut(),
+        );
+        self.set_caption(0, Caption::Minimize);
+        self.set_caption(2, Caption::Close);
+        for (index, (_, button)) in self.corners.iter().enumerate() {
+            let image = art::corner(
+                PAGE_RADIUS + 1,
+                index % 2 == 1,
+                index / 2 == 1,
+                colors.ground,
+                colors.outline,
             );
+            button.set_image(ButtonState::DISABLED, image.clone().as_mut());
         }
+        self.maximized.set(None);
+        self.favorite_state.set(None);
+        self.loading_shown.set(None);
         for button in &self.buttons {
             colors.button(button);
         }
-        for item in [&self.connection, &self.resource_summary, &self.status] {
-            colors.button(item);
+        for item in [&self.resource_summary, &self.status] {
             item.set_text_color(ButtonState::DISABLED, colors.text);
         }
-        for slot in &self.slots {
-            colors.button(&slot.button);
-        }
-
-        self.rendered_tabs.borrow_mut().take();
         let name = match theme {
-            Theme::Light => "Switch to dark theme",
-            Theme::Dark => "Switch to light theme",
+            Theme::Light => "Passer au thème sombre",
+            Theme::Dark => "Passer au thème clair",
         };
         label(&self.theme_button, name, name);
+    }
+
+    fn set_caption(&self, index: usize, kind: Caption) {
+        let colors = self.palette.get();
+        let button = &self.captions[index];
+        let close = matches!(kind, Caption::Close);
+        let fills = Fills {
+            rest: 0,
+            hover: if close {
+                0xffc42b1c
+            } else {
+                colors.caption_hover
+            },
+            pressed: if close {
+                0xffa32417
+            } else {
+                colors.control_pressed
+            },
+        };
+        art::set_states(button, fills, |fill| {
+            let color = if close && fill != 0 {
+                0xffffffff
+            } else {
+                colors.text
+            };
+            art::caption(kind, 46, BAR_HEIGHT, color, fill)
+        });
     }
 
     pub fn toggle_settings(&self) {
         let opening = self.settings.is_visible() == 0;
         self.settings.set_visible(i32::from(opening));
-        label(
-            &self.settings_button,
-            "⋯",
-            if opening {
-                "Fermer les réglages"
-            } else {
-                "Réglages"
-            },
-        );
         if opening {
             self.theme_button.request_focus();
         } else {
-            self.settings_button.request_focus();
+            self.menu_button.request_focus();
         }
     }
 
@@ -677,188 +882,159 @@ impl Controls {
         if protected {
             label(
                 &self.protect,
-                "Unprotect tab",
-                "Remove sleep protection from this tab",
+                "Ne plus protéger",
+                "Retirer la protection de cet onglet contre la veille",
             );
         } else {
             label(
                 &self.protect,
-                "Protect tab",
-                "Protect this tab from sleeping",
+                "Protéger l’onglet",
+                "Protéger cet onglet de la veille",
             );
         }
         match (allowed, confirmation) {
             (_, Some(false)) => label(
                 &self.allow_sleep,
-                "Confirm auto sleep",
-                "Confirm one automatic sleep for this page",
+                "Confirmer la veille auto",
+                "Confirmer une mise en veille automatique de cette page",
             ),
             (true, _) => label(
                 &self.allow_sleep,
-                "Revoke auto sleep",
-                "Revoke automatic sleep permission for this page",
+                "Refuser la veille auto",
+                "Retirer l’autorisation de veille automatique de cette page",
             ),
             (false, _) => label(
                 &self.allow_sleep,
-                "Allow auto sleep",
-                "Allow one automatic sleep for this page",
+                "Autoriser la veille auto",
+                "Autoriser une mise en veille automatique de cette page",
             ),
         }
         if confirmation == Some(true) {
             label(
                 &self.sleep,
-                "Confirm sleep",
-                "Confirm immediate sleep for this tab",
+                "Confirmer la veille",
+                "Confirmer la mise en veille immédiate de cet onglet",
             );
         } else {
-            label(&self.sleep, "Sleep tab", "Sleep this tab now");
+            label(
+                &self.sleep,
+                "Mettre en veille",
+                "Mettre cet onglet en veille maintenant",
+            );
         }
         self.allow_sleep.set_enabled(i32::from(!protected));
         self.sleep.set_enabled(i32::from(!protected));
     }
 
-    #[allow(clippy::too_many_arguments)]
+    /// Adapts the parts that depend on the window size before layout runs.
+    pub fn fit(&self, window: &Window, compact: bool) {
+        self.sidebar.set_visible(i32::from(!compact));
+        self.navigation[1].panel.set_visible(i32::from(compact));
+        let width = address_width(window.size().width, compact);
+        self.address.fit(width, &self.palette.get());
+    }
+
     pub fn update(
         &self,
-        tabs: &[(u64, String)],
-        active: u64,
-        url: &str,
-        status: &str,
-        loading: bool,
-        back: bool,
-        forward: bool,
+        window: &Window,
+        tabs: &[TabItem],
+        page: &PageState,
+        session: &crate::core::Session,
     ) {
-        self.update_tabs(tabs, active);
+        let colors = self.palette.get();
+        let tab = session.active();
+        self.tabs
+            .update(tabs, tab.id, window.size().height, &colors);
+        self.tiles.update(session, &colors);
+        self.productivity.update(session, session.theme, &colors);
+        let changed_tab = self.active.replace(Some(tab.id)) != Some(tab.id);
+        self.address
+            .update(&tab.url, &tab.title, changed_tab, &colors);
 
-        let changed_tab = self.active.replace(Some(active)) != Some(active);
-        let changed_url = self.address_state.url.borrow().as_str() != url;
-        if changed_url {
-            url.clone_into(&mut self.address_state.url.borrow_mut());
-        }
-        let scheme = scheme_label(url, loading);
-        if CefString::from(&self.connection.text()).to_string() != scheme {
-            label(
-                &self.connection,
-                scheme,
-                &format!("Address scheme: {scheme}"),
-            );
-        }
-        if changed_tab || (changed_url && !self.address_state.editing.get()) {
-            self.address_state.reset(&self.address);
-        }
-        if self.loading.replace(loading) != loading {
-            let text = CefString::from(if loading { "×" } else { "↻" });
-            self.load.set_text(Some(&text));
-        }
-        self.status.set_visible(i32::from(!status.is_empty()));
-        self.back.set_enabled(i32::from(back));
-        self.forward.set_enabled(i32::from(forward));
-        if CefString::from(&self.status.text()).to_string() != status {
-            self.status.set_text(Some(&CefString::from(status)));
-        }
-    }
-
-    fn update_tabs(&self, tabs: &[(u64, String)], active: u64) {
-        let current = tabs.iter().position(|(id, _)| *id == active).unwrap_or(0);
-        let start = page_start(current, TABS_PER_PAGE);
-        let visible = &tabs[start..tabs.len().min(start + TABS_PER_PAGE)];
-        if self.rendered_tabs.borrow().as_ref().is_some_and(|page| {
-            page.active == active
-                && page.start == start
-                && page.total == tabs.len()
-                && page.tabs == visible
-        }) {
-            return;
-        }
-        self.rendered_tabs.replace(Some(TabPage {
-            active,
-            start,
-            total: tabs.len(),
-            tabs: visible.to_vec(),
-        }));
-        let colors = Palette::of(self.theme.get());
-
-        for (offset, slot) in self.slots.iter().enumerate() {
-            let tab = tabs.get(start + offset);
-            slot.set_target(tab.map(|(id, _)| *id));
-            let (row, close) = &self.tab_rows[offset];
-            row.set_visible(i32::from(tab.is_some()));
-            if let Some((id, title)) = tab {
-                let title = title.trim();
-                let title = if title.is_empty() { "New tab" } else { title };
-                let selected = *id == active;
-                let visible = title
-                    .get(4..)
-                    .filter(|_| title.starts_with("[L] "))
-                    .unwrap_or(title);
-                let prefix = if selected { "◈  " } else { "◇  " };
-                close.set_background_color(if selected {
-                    colors.selected
-                } else {
-                    colors.sidebar
-                });
-                slot.button.set_background_color(if selected {
-                    colors.selected
-                } else {
-                    colors.sidebar
-                });
-                slot.button.set_tooltip_text(Some(&CefString::from(title)));
-                let mut abbreviated = visible.chars().filter(|ch| !ch.is_control());
-                let label: String = abbreviated.by_ref().take(29).collect();
-                let suffix = if abbreviated.next().is_some() {
-                    "…"
-                } else {
-                    ""
-                };
-                slot.button.set_text(Some(&CefString::from(
-                    format!("{prefix}{label}{suffix}").as_str(),
-                )));
-                let spoken = match title.split_once(' ') {
-                    Some(("[L]", title)) => format!("Live. {title}"),
-                    Some(("[…]", title)) => format!("Loading. {title}"),
-                    Some(("[!]", title)) => format!("Page error. {title}"),
-                    Some(("[Z]", title)) => format!("Sleeping. {title}"),
-                    Some(("[-]", title)) => format!("Unloaded. {title}"),
-                    Some(("[•]", title)) => format!("Épinglé. {title}"),
-                    Some(("[P]", title)) => format!("Protected. {title}"),
-                    Some(("[A]", title)) => format!("May sleep. {title}"),
-                    Some(("[?]", title)) => format!("Close pending. {title}"),
-                    _ => title.to_owned(),
-                };
-                let accessible_title = if selected {
-                    format!("Selected tab {}. {spoken}", start + offset + 1)
-                } else {
-                    format!("Tab {}. {spoken}", start + offset + 1)
-                };
-                slot.button
-                    .set_accessible_name(Some(&CefString::from(accessible_title.as_str())));
+        self.loading.set(page.loading);
+        if self.loading_shown.replace(Some(page.loading)) != Some(page.loading) {
+            for navigation in &self.navigation {
+                navigation.show_loading(page.loading, &colors);
             }
         }
+        for navigation in &self.navigation {
+            navigation.back.set_enabled(i32::from(page.back));
+            navigation.forward.set_enabled(i32::from(page.forward));
+        }
 
-        let earlier = start
-            .checked_sub(TABS_PER_PAGE)
-            .and_then(|index| tabs.get(index));
-        let later = tabs.get(start + TABS_PER_PAGE);
-        self.page_panel
-            .set_visible(i32::from(earlier.is_some() || later.is_some()));
-        self.earlier.set_target(earlier.map(|(id, _)| *id));
-        self.later.set_target(later.map(|(id, _)| *id));
+        let saved = session.favorite(&tab.url);
+        if self.favorite_state.replace(Some(saved)) != Some(saved) {
+            let (icon, color, name) = if saved {
+                (
+                    Icon::StarFilled,
+                    colors.star,
+                    "Retirer des favoris (Ctrl+D)",
+                )
+            } else {
+                (Icon::Star, colors.text, "Ajouter aux favoris (Ctrl+D)")
+            };
+            let button = &self.favorite;
+            set_icon(button, icon, 17.0, (32, 32), 8.0, &colors, color);
+            label(button, "", name);
+            button.set_tooltip_text(Some(&CefString::from(name)));
+        }
+
+        self.status.set_visible(i32::from(!page.status.is_empty()));
+        if CefString::from(&self.status.text()).to_string() != page.status {
+            self.status.set_text(Some(&CefString::from(page.status)));
+        }
     }
 
-    pub fn update_productivity(&self, session: &crate::core::Session) {
-        self.sidebar.set_visible(i32::from(!session.compact));
-        self.navigation_gap.set_visible(i32::from(!session.compact));
-        let saved = session.favorite(&session.active().url);
-        label(
-            &self.favorite,
-            if saved { "★" } else { "☆" },
-            if saved {
-                "Retirer des favoris"
+    pub fn update_geometry(&self, window: &Window) {
+        let maximized = window.is_maximized() != 0;
+        if self.maximized.replace(Some(maximized)) != Some(maximized) {
+            let (kind, name) = if maximized {
+                (Caption::Restore, "Restaurer")
             } else {
-                "Ajouter aux favoris"
-            },
-        );
-        self.productivity.update(session);
+                (Caption::Maximize, "Agrandir")
+            };
+            self.set_caption(1, kind);
+            label(&self.captions[1], "", name);
+            self.captions[1].set_tooltip_text(Some(&CefString::from(name)));
+        }
+        let region = |panel: &Panel| {
+            let bounds = window_bounds(panel, window);
+            (panel.is_drawn() != 0 && bounds.width > 0 && bounds.height > 0).then_some(
+                DraggableRegion {
+                    bounds,
+                    draggable: 1,
+                },
+            )
+        };
+        let regions: Vec<_> = self.navigation[0]
+            .drag_space
+            .iter()
+            .chain([&self.drag_space])
+            .filter_map(region)
+            .collect();
+        window.set_draggable_regions(Some(&regions));
+
+        let page = window_bounds(&self.frame, window);
+        let bounds = (page.x, page.y, page.width, page.height);
+        if self.last_geometry.replace(Some(bounds)) == Some(bounds) {
+            return;
+        }
+        let side = PAGE_RADIUS + 1;
+        let visible = page.width > 2 * side && page.height > 2 * side;
+        for (index, (overlay, _)) in self.corners.iter().enumerate() {
+            overlay.set_bounds(Some(&Rect {
+                x: page.x + if index % 2 == 1 { page.width - side } else { 0 },
+                y: page.y
+                    + if index / 2 == 1 {
+                        page.height - side
+                    } else {
+                        0
+                    },
+                width: side,
+                height: side,
+            }));
+            overlay.set_visible(i32::from(visible));
+        }
     }
 
     pub fn toggle_palette(&self) {
@@ -888,8 +1064,28 @@ impl Controls {
     }
 
     pub fn focus(&self) {
-        self.address.request_focus();
-        self.address.select_all(0);
+        self.address.edit();
+    }
+
+    pub fn finish_address(&self) {
+        self.address.finish();
+    }
+
+    pub fn address_blurred(&self, window: &Window) {
+        self.address.blurred(window);
+    }
+
+    pub fn show_menu(&self, window: &Window) {
+        let button = self.menu_button.bounds_in_screen();
+        let corner = Point {
+            x: button.x + button.width,
+            y: button.y + button.height + 4,
+        };
+        window.show_menu(
+            Some(&mut self.menu.clone()),
+            Some(&corner),
+            MenuAnchorPosition::TOPRIGHT,
+        );
     }
 }
 

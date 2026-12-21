@@ -227,6 +227,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "coeur-browser"
+version = "0.0.5"
+dependencies = [
+ "cef",
+ "serde",
+ "serde_json",
+ "url",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "colorchoice"
 version = "1.0.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -834,17 +845,6 @@ dependencies = [
  "libc",
  "untrusted",
  "windows-sys 0.52.0",
-]
-
-[[package]]
-name = "rust-browser"
-version = "0.0.5"
-dependencies = [
- "cef",
- "serde",
- "serde_json",
- "url",
- "windows-sys 0.61.2",
 ]
 
 [[package]]

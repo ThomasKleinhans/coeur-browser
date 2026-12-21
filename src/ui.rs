@@ -4,7 +4,7 @@ mod resources;
 #[cfg(feature = "tab-smoke")]
 mod smoke;
 use crate::{
-    controls::Controls,
+    controls::{Controls, PageState, TabItem, site},
     core::{self, Command, Id, Session},
     engine::{self, Event},
 };
@@ -31,6 +31,7 @@ enum Message {
     Shutdown,
     Destroyed,
     ThemeChanged,
+    WindowGeometry,
 }
 
 wrap_task! {
@@ -159,6 +160,10 @@ wrap_window_delegate! {
     impl PanelDelegate {}
     impl WindowDelegate {
         fn initial_bounds(&self, _window: Option<&mut Window>) -> Rect { startup_bounds() }
+        fn is_frameless(&self, _window: Option<&mut Window>) -> i32 { 1 }
+        fn on_window_bounds_changed(&self, _window: Option<&mut Window>, _bounds: Option<&Rect>) {
+            post(Message::WindowGeometry);
+        }
         fn window_runtime_style(&self) -> RuntimeStyle { RuntimeStyle::ALLOY }
         fn can_resize(&self, _window: Option<&mut Window>) -> i32 { 1 }
         fn can_maximize(&self, _window: Option<&mut Window>) -> i32 { 1 }
@@ -255,13 +260,22 @@ impl Shell {
             View::from(&page.view).request_focus();
         } else {
             self.error = if self.retiring.contains(&id) {
-                "Waiting for the previous view to close"
+                "La page précédente finit de se fermer"
             } else {
-                "Could not create page. Reload to retry."
+                "Impossible d’ouvrir la page. Actualisez pour réessayer."
             }
             .into();
         }
         self.paint();
+    }
+
+    fn apply_theme(&self, force: bool) {
+        self.controls.apply_theme(
+            &self.window,
+            self.session.theme,
+            self.session.current_workspace(),
+            force,
+        );
     }
 
     fn paint(&self) {
@@ -269,7 +283,11 @@ impl Shell {
         let tabs: Vec<_> = self
             .session
             .workspace_tabs()
-            .map(|t| (t.id, self.tab_label(t)))
+            .map(|t| TabItem {
+                id: t.id,
+                label: self.tab_label(t),
+                site: site(&t.url),
+            })
             .collect();
         let page = self.live.get(&tab.id);
         let mut status = page.map_or("", |p| p.notice.as_str());
@@ -280,17 +298,21 @@ impl Shell {
         if let Some(text) = warning {
             status = text;
         }
-        self.controls.update_productivity(&self.session);
+        self.apply_theme(false);
+        self.controls.fit(&self.window, self.session.compact);
         self.controls.update(
+            &self.window,
             &tabs,
-            tab.id,
-            &tab.url,
-            status,
-            page.is_some_and(|p| p.loading),
-            page.is_some_and(|p| p.back),
-            page.is_some_and(|p| p.forward),
+            &PageState {
+                status,
+                loading: page.is_some_and(|p| p.loading),
+                back: page.is_some_and(|p| p.back),
+                forward: page.is_some_and(|p| p.forward),
+            },
+            &self.session,
         );
         self.window.layout();
+        self.controls.update_geometry(&self.window);
     }
 
     fn handle(&mut self, msg: Message) {
@@ -300,7 +322,7 @@ impl Shell {
                 self.retiring.remove(&id);
                 self.resources.closed(id);
                 if self.live.remove(&id).is_some() && !EXIT.get() {
-                    self.error = "Page closed. Reload to retry.".into();
+                    self.error = "La page s’est fermée. Actualisez pour réessayer.".into();
                     self.paint();
                 }
                 if !EXIT.get()
@@ -314,9 +336,10 @@ impl Shell {
             }
             _ if EXIT.get() => return,
             Message::ThemeChanged => {
-                self.controls.apply_theme(&self.window, self.session.theme);
+                self.apply_theme(true);
                 self.paint();
             }
+            Message::WindowGeometry => self.paint(),
             Message::Startup => {
                 self.window.layout();
                 self.show();
@@ -418,13 +441,21 @@ impl Shell {
         match cmd {
             AllowSleep | Sleep => self.request_sleep(matches!(cmd, Sleep)),
             Protect => self.toggle_protection(),
+            MinimizeWindow => self.window.minimize(),
+            MaximizeWindow => {
+                if self.window.is_maximized() != 0 {
+                    self.window.restore();
+                } else {
+                    self.window.maximize();
+                }
+            }
+            CloseWindow => self.window.close(),
             Settings => {
                 self.controls.toggle_settings();
                 self.paint();
             }
             ToggleTheme => {
                 self.session.theme = self.session.theme.toggled();
-                self.controls.apply_theme(&self.window, self.session.theme);
                 self.paint();
             }
             New => {
@@ -539,12 +570,33 @@ impl Shell {
                 }
             }
             Focus => self.controls.focus(),
+            AddressBlur => self.controls.address_blurred(&self.window),
+            FocusPage => {
+                if let Some(page) = self.live.get(&id) {
+                    View::from(&page.view).request_focus();
+                }
+                self.controls.finish_address();
+            }
+            Menu => self.controls.show_menu(&self.window),
+            OpenFavorite(url) => {
+                // A favourite already open in this workspace is reused.
+                let open = self
+                    .session
+                    .workspace_tabs()
+                    .find(|t| t.url == url)
+                    .map(|t| t.id);
+                self.apply(match open {
+                    Some(tab) => Select(tab),
+                    None => OpenSaved(url),
+                });
+            }
             Go(input) => match core::resolve(&input) {
                 Ok(url) => {
                     if let Some(page) = self.live.get_mut(&id) {
                         page.activity.allowed = false;
                     }
                     self.error.clear();
+                    self.controls.finish_address();
                     if let Some(frame) = browser.and_then(|b| b.main_frame()) {
                         frame.load_url(Some(&CefString::from(url.as_str())));
                         if let Some(page) = self.live.get(&id) {
@@ -653,7 +705,7 @@ impl Shell {
             Event::Error(error) => page.notice = error,
             Event::Crashed => {
                 page.loading = false;
-                page.notice = "Renderer stopped. Reload to recover.".into();
+                page.notice = "La page a cessé de fonctionner. Actualisez pour la relancer.".into();
             }
             _ => return,
         }
@@ -670,8 +722,8 @@ pub fn open(session: Session, start: &str) -> bool {
         window.close();
         return false;
     };
-    window.set_title(Some(&CefString::from("Rust Browser")));
-    controls.apply_theme(&window, session.theme);
+    window.set_title(Some(&CefString::from("Coeur Browser")));
+    controls.apply_theme(&window, session.theme, session.current_workspace(), false);
     let shell = Shell {
         resources: Manager::new(),
         window,

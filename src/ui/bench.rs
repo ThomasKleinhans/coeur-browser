@@ -37,11 +37,11 @@ fn schedule(count: usize, phase: Phase) {
 }
 
 pub(super) fn start() {
-    if let Some(n) = std::env::var("RUST_BROWSER_BENCH")
+    if let Some(n) = std::env::var("COEUR_BROWSER_BENCH")
         .ok()
         .and_then(|n| n.parse::<usize>().ok())
         && (1..=100).contains(&n)
-        && std::env::var_os("RUST_BROWSER_PROFILE").is_some()
+        && std::env::var_os("COEUR_BROWSER_PROFILE").is_some()
         && SHELL.with_borrow(|slot| {
             slot.as_ref().is_some_and(|s| {
                 s.session.tabs.len() == 1
@@ -62,8 +62,8 @@ fn advance(shell: &mut Shell, count: usize, phase: Phase) -> Option<Phase> {
     let base = shell.start.strip_suffix("?tab=1")?.to_owned();
     let n = shell.session.tabs.len();
     let active = shell.session.active;
-    let mixed = std::env::var("RUST_BROWSER_KEEP_INTERACTIVE").as_deref() == Ok("1");
-    let state_probe = std::env::var("RUST_BROWSER_STATE_PROBE").as_deref() == Ok("1");
+    let mixed = std::env::var("COEUR_BROWSER_KEEP_INTERACTIVE").as_deref() == Ok("1");
+    let state_probe = std::env::var("COEUR_BROWSER_STATE_PROBE").as_deref() == Ok("1");
     let retained = if mixed {
         (1..=count as Id)
             .filter(|&id| id == count as Id || kept(id))
@@ -100,7 +100,7 @@ fn advance(shell: &mut Shell, count: usize, phase: Phase) -> Option<Phase> {
             Some(phase)
         }
         Phase::Load if n == count && shell.live.len() == count && active == count as Id => {
-            if std::env::var("RUST_BROWSER_MANAGED").as_deref() != Ok("1") {
+            if std::env::var("COEUR_BROWSER_MANAGED").as_deref() != Ok("1") {
                 shell
                     .window
                     .set_title(Some(&CefString::from("Loaded ready")));

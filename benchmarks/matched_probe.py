@@ -1,4 +1,4 @@
-"""Loopback-only helpers for the matched Firefox / Rust Browser trial."""
+"""Loopback-only helpers for the matched Firefox / Coeur Browser trial."""
 
 import json
 from pathlib import Path

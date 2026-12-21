@@ -51,10 +51,10 @@ impl Policy {
                 .unwrap_or(default)
         };
         Self {
-            budget_mib: value("RUST_BROWSER_BUDGET_MIB", 2048),
-            max_live: value("RUST_BROWSER_MAX_LIVE", 12).try_into().unwrap_or(12),
-            idle: Duration::from_secs(value("RUST_BROWSER_IDLE_SECS", 1800)),
-            cooldown: Duration::from_secs(value("RUST_BROWSER_COOLDOWN_SECS", 60).max(1)),
+            budget_mib: value("COEUR_BROWSER_BUDGET_MIB", 2048),
+            max_live: value("COEUR_BROWSER_MAX_LIVE", 12).try_into().unwrap_or(12),
+            idle: Duration::from_secs(value("COEUR_BROWSER_IDLE_SECS", 1800)),
+            cooldown: Duration::from_secs(value("COEUR_BROWSER_COOLDOWN_SECS", 60).max(1)),
         }
     }
 

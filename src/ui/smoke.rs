@@ -24,7 +24,7 @@ fn schedule(phase: u32, delay: i64) {
 }
 
 pub(super) fn start() {
-    if std::env::var("RUST_BROWSER_TAB_SMOKE").as_deref() == Ok("1") {
+    if std::env::var("COEUR_BROWSER_TAB_SMOKE").as_deref() == Ok("1") {
         schedule(0, 200);
     }
 }

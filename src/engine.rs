@@ -145,7 +145,7 @@ wrap_request_handler! {
             {
                 return 0;
             }
-            event(self.id, Event::Error("Navigation blocked".into()));
+            event(self.id, Event::Error("Navigation bloquée".into()));
             1
         }
 
@@ -218,10 +218,28 @@ wrap_load_handler! {
                 if let Some(url) = failed_url.map(ToString::to_string).filter(|url| safe_url(url)) {
                     event(self.id, Event::Address(url));
                 }
-                event(self.id, Event::Error(format!("Page failed to load ({code:?})")));
+                event(self.id, Event::Error(load_error(code)));
             }
         }
     }
+}
+
+fn load_error(code: Errorcode) -> String {
+    let cause = match code {
+        Errorcode::NAME_NOT_RESOLVED => "Site introuvable. Vérifiez l’adresse.",
+        Errorcode::INTERNET_DISCONNECTED => "Aucune connexion à Internet.",
+        Errorcode::CONNECTION_REFUSED => "Le site refuse la connexion.",
+        Errorcode::TIMED_OUT | Errorcode::CONNECTION_TIMED_OUT | Errorcode::DNS_TIMED_OUT => {
+            "Le site met trop de temps à répondre."
+        }
+        Errorcode::CERT_COMMON_NAME_INVALID
+        | Errorcode::CERT_DATE_INVALID
+        | Errorcode::CERT_AUTHORITY_INVALID => {
+            "Le certificat du site n’est pas valide. La connexion n’est pas sûre."
+        }
+        _ => return format!("La page ne s’est pas chargée ({code:?})."),
+    };
+    cause.to_owned()
 }
 
 wrap_download_handler! {
@@ -231,7 +249,7 @@ wrap_download_handler! {
             &self, _browser: Option<&mut Browser>, _url: Option<&CefString>, _method: Option<&CefString>,
         ) -> i32 {
             event(self.id, Event::Interaction);
-            event(self.id, Event::Error("Downloads are disabled".into()));
+            event(self.id, Event::Error("Les téléchargements ne sont pas encore disponibles".into()));
             0
         }
 
@@ -241,7 +259,7 @@ wrap_download_handler! {
         ) -> i32 {
             // Claim the download without retaining or executing the continuation.
             event(self.id, Event::Interaction);
-            event(self.id, Event::Error("Downloads are disabled".into()));
+            event(self.id, Event::Error("Les téléchargements ne sont pas encore disponibles".into()));
             1
         }
     }

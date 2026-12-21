@@ -22,7 +22,7 @@ if (!(Test-Path "$cef/$sha256.ready")) {
 $env:LIB = "$cef\Release;$env:LIB"
 cargo build --locked --release
 if ($LASTEXITCODE) { throw 'Release build failed.' }
-Copy-Item "$cef/Release/bootstrap.exe" "$out/rust_browser.exe" -Force
+Copy-Item "$cef/Release/bootstrap.exe" "$out/coeur_browser.exe" -Force
 Copy-Item "$cef/Release/*.dll","$cef/Release/*.bin","$cef/Release/*.json","$cef/LICENSE.txt","$cef/CREDITS.html" $out -Force
 Copy-Item "$cef/Resources/*" $out -Recurse -Force
-Write-Host "Built $out/rust_browser.exe"
+Write-Host "Built $out/coeur_browser.exe"

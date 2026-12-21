@@ -37,19 +37,19 @@ public static class RendererToken {
 }
 '@
 }
-$start = [Diagnostics.ProcessStartInfo]::new((Resolve-Path "$PSScriptRoot/../target/release/rust_browser.exe").Path)
+$start = [Diagnostics.ProcessStartInfo]::new((Resolve-Path "$PSScriptRoot/../target/release/coeur_browser.exe").Path)
 $start.UseShellExecute = $false
 $tempRoot = (Resolve-Path ([IO.Path]::GetTempPath())).Path
-$profileDir = Join-Path $tempRoot ("rust-browser-check-" + [guid]::NewGuid())
+$profileDir = Join-Path $tempRoot ("coeur-browser-check-" + [guid]::NewGuid())
 New-Item -ItemType Directory -Path $profileDir | Out-Null
-$start.EnvironmentVariables['RUST_BROWSER_PROFILE'] = $profileDir
+$start.EnvironmentVariables['COEUR_BROWSER_PROFILE'] = $profileDir
 # Chromium blocks port 1, so this exercises an error page without a server.
-$start.EnvironmentVariables['RUST_BROWSER_URL'] = 'http://127.0.0.1:1/'
+$start.EnvironmentVariables['COEUR_BROWSER_URL'] = 'http://127.0.0.1:1/'
 $browser = [Diagnostics.Process]::Start($start)
 try {
     Start-Sleep -Seconds 4
     if ($browser.HasExited) { throw "Early exit $($browser.ExitCode)" }
-    $children = @(Get-CimInstance Win32_Process -Filter "ParentProcessId=$($browser.Id) AND Name='rust_browser.exe'")
+    $children = @(Get-CimInstance Win32_Process -Filter "ParentProcessId=$($browser.Id) AND Name='coeur_browser.exe'")
     $count = 0
     $checked = 0
     foreach ($child in $children) {
@@ -78,7 +78,7 @@ try {
     }
     if ($browser.ExitCode -ne 0) { throw "Exit $($browser.ExitCode)" }
     Start-Sleep -Seconds 1
-    if (Get-CimInstance Win32_Process -Filter "ParentProcessId=$($browser.Id) AND Name='rust_browser.exe'") { throw 'Remaining child processes' }
+    if (Get-CimInstance Win32_Process -Filter "ParentProcessId=$($browser.Id) AND Name='coeur_browser.exe'") { throw 'Remaining child processes' }
     'Browser exited normally, no remaining direct browser children'
     $created = Get-Item -LiteralPath $profileDir
     if ($created.FullName -eq $profileDir -and !$created.LinkType -and $created.Parent.FullName -eq $tempRoot.TrimEnd('\')) {

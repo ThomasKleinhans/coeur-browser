@@ -10,7 +10,7 @@ from PIL import ImageGrab
 
 root = Path(__file__).resolve().parents[1]
 parser = argparse.ArgumentParser(description=__doc__)
-parser.add_argument("--exe", type=Path, default=root / "target/release/rust_browser.exe")
+parser.add_argument("--exe", type=Path, default=root / "target/release/coeur_browser.exe")
 parser.add_argument("--out", type=Path, default=root / "target/workspace-check")
 args = parser.parse_args()
 args.out.mkdir(parents=True, exist_ok=True)
@@ -94,7 +94,7 @@ document.querySelector("h1").textContent = document.title;
 requestAnimationFrame(()=>requestAnimationFrame(()=>fetch("/ready?tab="+id,{method:"POST",body:"1"})));
 </script>""".encode()
 exe = args.exe.resolve(strict=True)
-with FixtureServer(("127.0.0.1", 0), Fixture) as server, tempfile.TemporaryDirectory(prefix="rust-browser-workspaces-") as raw_profile:
+with FixtureServer(("127.0.0.1", 0), Fixture) as server, tempfile.TemporaryDirectory(prefix="coeur-browser-workspaces-") as raw_profile:
     server.fixture = fixture
     server.expected = {"1","2","3","4"}
     server.ready = set()
@@ -111,10 +111,10 @@ with FixtureServer(("127.0.0.1", 0), Fixture) as server, tempfile.TemporaryDirec
             "tabs":[{"id":i,"url":urls[i],"title":title,"workspace":int(i==4)}
                     for i,title in enumerate(["Repères pour une lecture verticale","Notes de typographie","Le jardin en hiver","Liste de travail"],1)],
         }
-        env = os.environ | {"RUST_BROWSER_PROFILE":str(profile),"RUST_BROWSER_URL":urls[1]}
-        for key in ("RUST_BROWSER_BENCH","RUST_BROWSER_TAB_SMOKE","RUST_BROWSER_MANAGED"):
+        env = os.environ | {"COEUR_BROWSER_PROFILE":str(profile),"COEUR_BROWSER_URL":urls[1]}
+        for key in ("COEUR_BROWSER_BENCH","COEUR_BROWSER_TAB_SMOKE","COEUR_BROWSER_MANAGED"):
             env.pop(key,None)
-        mode = "$p=Join-Path $env:RUST_BROWSER_PROFILE 'tabs.dat';"
+        mode = "$p=Join-Path $env:COEUR_BROWSER_PROFILE 'tabs.dat';"
         seed = mode + "$j=[Console]::In.ReadToEnd();$b=[Text.Encoding]::UTF8.GetBytes($j);[IO.File]::WriteAllBytes($p,[Security.Cryptography.ProtectedData]::Protect($b,$null,'CurrentUser'))"
         read = mode + "[Console]::Write([Text.Encoding]::UTF8.GetString([Security.Cryptography.ProtectedData]::Unprotect([IO.File]::ReadAllBytes($p),$null,'CurrentUser')))"
         subprocess.run(["pwsh","-NoProfile","-Command",seed],env=env,input=json.dumps(initial).encode(),check=True)
@@ -125,7 +125,11 @@ with FixtureServer(("127.0.0.1", 0), Fixture) as server, tempfile.TemporaryDirec
             try:
                 hwnd=wait(lambda:next((h for h,_,_ in tree.windows()),None))
                 activate(hwnd)
-                wait(lambda:"1" in server.ready)
+                try:
+                    wait(lambda:"1" in server.ready)
+                except RuntimeError:
+                    capture(hwnd, "startup-timeout")
+                    raise
                 if restart:
                     assert server.ready=={"1"}
                     capture(hwnd,"restored")

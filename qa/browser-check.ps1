@@ -200,8 +200,8 @@ function Read-TabSnapshot([string]$Profile) {
 }
 
 function Invoke-TabScenario($Listener, $Token, $Profile) {
-    $previous = $env:RUST_BROWSER_TAB_SMOKE
-    $env:RUST_BROWSER_TAB_SMOKE = '1'
+    $previous = $env:COEUR_BROWSER_TAB_SMOKE
+    $env:COEUR_BROWSER_TAB_SMOKE = '1'
     try {
         foreach ($pass in 1,2) {
             $seen = @{}
@@ -236,14 +236,14 @@ function Invoke-TabScenario($Listener, $Token, $Profile) {
                 $readyPosts += Receive-FixtureRequest $Listener $Token
                 if ($readyPosts -lt 1) { throw "Tab pass $pass did not report JavaScript readiness." }
                 $state = Read-TabSnapshot $Profile
-                if ($state.tabs[0].id -ne 1 -or $state.tabs[0].url -ne $env:RUST_BROWSER_URL -or
+                if ($state.tabs[0].id -ne 1 -or $state.tabs[0].url -ne $env:COEUR_BROWSER_URL -or
                     $state.tabs[0].title -ne 'Browser smoke fixture') { throw 'First tab changed' }
                 if ($pass -eq 1) {
                     if ($state.tabs.Count -ne 2 -or $state.active -ne 20 -or $state.tabs[1].id -ne 20 -or
-                        $state.tabs[1].url -ne "$env:RUST_BROWSER_URL#restored" -or
+                        $state.tabs[1].url -ne "$env:COEUR_BROWSER_URL#restored" -or
                         $state.tabs[1].title -ne 'Browser smoke fixture' -or
                         $samples.Count -ne 7 -or !$samples['Save two']) {
-                        $correctUrl = $state.tabs[1].url -eq "$env:RUST_BROWSER_URL#restored"
+                        $correctUrl = $state.tabs[1].url -eq "$env:COEUR_BROWSER_URL#restored"
                         $correctTitle = $state.tabs[1].title -eq 'Browser smoke fixture'
                         throw "Tab test failed. Samples $($samples.Keys -join ', '), count $($state.tabs.Count), active $($state.active), second ID $($state.tabs[1].id), URL match $correctUrl, title match $correctTitle"
                     }
@@ -261,13 +261,13 @@ function Invoke-TabScenario($Listener, $Token, $Profile) {
                 Stop-BrowserProcesses $root $seen
             }
         }
-    } finally { $env:RUST_BROWSER_TAB_SMOKE = $previous }
+    } finally { $env:COEUR_BROWSER_TAB_SMOKE = $previous }
 }
 
 function Invoke-BrowserCheck([int]$Run) {
     $token = [Guid]::NewGuid().ToString('N')
     $tempRoot = [IO.Path]::GetFullPath([IO.Path]::GetTempPath())
-    $profile = Join-Path $tempRoot "rust-browser-qa-$token"
+    $profile = Join-Path $tempRoot "coeur-browser-qa-$token"
     [void][IO.Directory]::CreateDirectory($profile)
     $listener = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
     $rootProcess = $null
@@ -275,10 +275,10 @@ function Invoke-BrowserCheck([int]$Run) {
     try {
         $listener.Start()
         $port = $listener.LocalEndpoint.Port
-        $previousProfile = $env:RUST_BROWSER_PROFILE
-        $previousUrl = $env:RUST_BROWSER_URL
-        $env:RUST_BROWSER_PROFILE = $profile
-        $env:RUST_BROWSER_URL = "http://127.0.0.1:$port/$token"
+        $previousProfile = $env:COEUR_BROWSER_PROFILE
+        $previousUrl = $env:COEUR_BROWSER_URL
+        $env:COEUR_BROWSER_PROFILE = $profile
+        $env:COEUR_BROWSER_URL = "http://127.0.0.1:$port/$token"
         $clock = [Diagnostics.Stopwatch]::StartNew()
         try {
             if ($Mode -eq 'Tabs') { return Invoke-TabScenario $listener $token $profile }
@@ -286,8 +286,8 @@ function Invoke-BrowserCheck([int]$Run) {
             # Cache StartTime while the process handle is live.
             [void]$rootProcess.StartTime
         } finally {
-            $env:RUST_BROWSER_PROFILE = $previousProfile
-            $env:RUST_BROWSER_URL = $previousUrl
+            $env:COEUR_BROWSER_PROFILE = $previousProfile
+            $env:COEUR_BROWSER_URL = $previousUrl
         }
 
         while (-not (Receive-FixtureRequest $listener $token)) {
@@ -370,7 +370,7 @@ function Invoke-BrowserCheck([int]$Run) {
         }
         $resolvedProfile = [IO.Path]::GetFullPath($profile)
         if ((Split-Path -Parent $resolvedProfile).TrimEnd('\') -eq $tempRoot.TrimEnd('\') -and
-            (Split-Path -Leaf $resolvedProfile) -eq "rust-browser-qa-$token") {
+            (Split-Path -Leaf $resolvedProfile) -eq "coeur-browser-qa-$token") {
             Remove-Item -LiteralPath $resolvedProfile -Recurse -Force -ErrorAction Continue
         }
     }
@@ -402,7 +402,7 @@ if ($Mode -eq 'Benchmark') {
 [pscustomobject]@{
     Mode = $Mode
     ExeSha256 = (Get-FileHash -LiteralPath $exePath).Hash
-    BrowserDllSha256 = (Get-FileHash (Join-Path (Split-Path $exePath) 'rust_browser.dll')).Hash
+    BrowserDllSha256 = (Get-FileHash (Join-Path (Split-Path $exePath) 'coeur_browser.dll')).Hash
     WindowsVersion = [Environment]::OSVersion.Version.ToString()
     PowerShellVersion = $PSVersionTable.PSVersion.ToString()
     CPU = $env:PROCESSOR_IDENTIFIER

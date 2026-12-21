@@ -22,9 +22,9 @@ fn is_fixture_url(url: &str) -> bool {
 }
 
 fn profile_path() -> Option<PathBuf> {
-    let path = match env::var_os("RUST_BROWSER_PROFILE") {
+    let path = match env::var_os("COEUR_BROWSER_PROFILE") {
         Some(path) => PathBuf::from(path),
-        None => PathBuf::from(env::var_os("LOCALAPPDATA")?).join("RustBrowser"),
+        None => PathBuf::from(env::var_os("LOCALAPPDATA")?).join("CoeurBrowser"),
     };
     path.is_absolute().then_some(path)
 }
@@ -51,7 +51,7 @@ fn run(args: MainArgs, sandbox: *mut u8) -> i32 {
         return exit;
     }
 
-    let url = match env::var("RUST_BROWSER_URL") {
+    let url = match env::var("COEUR_BROWSER_URL") {
         Ok(url) if is_fixture_url(&url) => url,
         Err(env::VarError::NotPresent) => "https://example.com/".to_owned(),
         _ => return 1,

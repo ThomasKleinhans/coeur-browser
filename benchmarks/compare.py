@@ -272,20 +272,20 @@ class ProcessTree:
 
 def launch_args(browser, exe, profile, urls, managed, keep_interactive):
     env = os.environ.copy()
-    for key in ("RUST_BROWSER_PROFILE", "RUST_BROWSER_URL", "RUST_BROWSER_BENCH",
-                "RUST_BROWSER_MANAGED", "RUST_BROWSER_TAB_SMOKE", "RUST_BROWSER_KEEP_INTERACTIVE",
-                "RUST_BROWSER_STATE_PROBE"):
+    for key in ("COEUR_BROWSER_PROFILE", "COEUR_BROWSER_URL", "COEUR_BROWSER_BENCH",
+                "COEUR_BROWSER_MANAGED", "COEUR_BROWSER_TAB_SMOKE", "COEUR_BROWSER_KEEP_INTERACTIVE",
+                "COEUR_BROWSER_STATE_PROBE"):
         env.pop(key, None)
-    if browser == "rust":
+    if browser == "coeur":
         env.update(
-            RUST_BROWSER_PROFILE=str(profile),
-            RUST_BROWSER_URL=urls[0],
-            RUST_BROWSER_BENCH=str(len(urls)),
+            COEUR_BROWSER_PROFILE=str(profile),
+            COEUR_BROWSER_URL=urls[0],
+            COEUR_BROWSER_BENCH=str(len(urls)),
         )
         if managed:
-            env["RUST_BROWSER_MANAGED"] = "1"
+            env["COEUR_BROWSER_MANAGED"] = "1"
         if keep_interactive:
-            env["RUST_BROWSER_KEEP_INTERACTIVE"] = "1"
+            env["COEUR_BROWSER_KEEP_INTERACTIVE"] = "1"
         return [str(exe)], env
     if browser == "chrome":
         return [str(exe), f"--user-data-dir={profile}", "--no-first-run", urls[0]], env
@@ -297,7 +297,7 @@ def launch_args(browser, exe, profile, urls, managed, keep_interactive):
 
 def run_trial(args, exe, server):
     # Do not let an uncertain process-tree exit trigger recursive deletion.
-    path = Path(tempfile.mkdtemp(prefix=f"rust-browser-bench-{args.browser}-")).resolve()
+    path = Path(tempfile.mkdtemp(prefix=f"coeur-browser-bench-{args.browser}-")).resolve()
     origin = f"http://127.0.0.1:{server.server_port}"
     base_url = origin + "/workload"
     urls = [f"{base_url}?tab={i}" for i in range(1, args.tabs + 1)]
@@ -313,7 +313,7 @@ def run_trial(args, exe, server):
         process = psutil.Process(driver.capabilities["moz:processID"])
     else:
         if args.matched:
-            env["RUST_BROWSER_STATE_PROBE"] = "1"
+            env["COEUR_BROWSER_STATE_PROBE"] = "1"
         process = psutil.Popen(cmd, cwd=exe.parent, env=env)
     tree = ProcessTree(process, exe, path)
     samples = []
@@ -462,7 +462,7 @@ def summarize(samples):
 
 def parse_args():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--browser", choices=("rust", *PROGRAMS), required=True)
+    parser.add_argument("--browser", choices=("coeur", *PROGRAMS), required=True)
     parser.add_argument("--exe", type=Path)
     parser.add_argument("--tabs", type=int, choices=(1, 10, 50), required=True)
     parser.add_argument("--runs", type=int, default=3)
@@ -471,10 +471,10 @@ def parse_args():
     parser.add_argument("--timeout", type=float, default=120)
     parser.add_argument("--managed", action="store_true")
     parser.add_argument("--matched", action="store_true",
-                        help="Measure the same 35 discarded tabs in Firefox and Rust")
+                        help="Measure the same 35 discarded tabs in Firefox and Coeur Browser")
     parser.add_argument("--geckodriver", type=Path, help="Local GeckoDriver for matched Firefox")
     parser.add_argument("--keep-interactive", action="store_true",
-                        help="Keep editor and motion tabs live in the mixed Rust workload")
+                        help="Keep editor and motion tabs live in the mixed Coeur Browser workload")
     parser.add_argument("--fixture", type=Path, help="Local fixture HTML implementing /ready")
     parser.add_argument("--window", type=int, nargs=2, metavar=("WIDTH", "HEIGHT"), default=(1100, 760))
     parser.add_argument("--out", type=Path, required=True)
@@ -484,16 +484,16 @@ def parse_args():
     if min(args.window) < 1:
         parser.error("Window dimensions must be positive.")
     if args.matched:
-        if args.browser not in ("rust", "firefox") or args.tabs != 50 or args.fixture is not None:
-            parser.error("--matched requires 50 Rust or Firefox tabs and selects its own fixture.")
+        if args.browser not in ("coeur", "firefox") or args.tabs != 50 or args.fixture is not None:
+            parser.error("--matched requires 50 Coeur Browser or Firefox tabs and selects its own fixture.")
         if args.browser == "firefox" and not (args.geckodriver and args.geckodriver.is_file()):
             parser.error("Pass the local executable via --geckodriver for matched Firefox.")
         if args.geckodriver:
             args.geckodriver = args.geckodriver.resolve()
         args.managed = args.keep_interactive = True
         args.fixture = Path(__file__).with_name("mixed.html")
-    if args.managed and not args.matched and (args.browser != "rust" or args.tabs == 1):
-        parser.error("--managed needs a Rust Browser run with more than one tab.")
+    if args.managed and not args.matched and (args.browser != "coeur" or args.tabs == 1):
+        parser.error("--managed needs a Coeur Browser run with more than one tab.")
     if args.keep_interactive and (not args.managed or not args.fixture
                                   or args.fixture.name != "mixed.html"):
         parser.error("--keep-interactive needs --managed and the mixed.html fixture.")
@@ -505,7 +505,7 @@ def parse_args():
 def main():
     args = parse_args()
     default_exe = (
-        ROOT / "target/release/rust_browser.exe" if args.browser == "rust"
+        ROOT / "target/release/coeur_browser.exe" if args.browser == "coeur"
         else Path(os.environ["ProgramFiles"]) / PROGRAMS[args.browser]
     )
     exe = (args.exe or default_exe).resolve(strict=True)
@@ -523,9 +523,9 @@ def main():
         logical_cores=psutil.cpu_count(), system_mib=psutil.virtual_memory().total / MIB,
         python=platform.python_version(), psutil=psutil.__version__, runs=[],
     )
-    dll = exe.with_name("rust_browser.dll")
-    if args.browser == "rust" and dll.is_file():
-        result["rust_dll_sha256"] = sha256(dll)
+    dll = exe.with_name("coeur_browser.dll")
+    if args.browser == "coeur" and dll.is_file():
+        result["coeur_dll_sha256"] = sha256(dll)
     args.out.parent.mkdir(parents=True, exist_ok=True)
     with FixtureServer(("127.0.0.1", 0), Fixture) as server:
         server.fixture = fixture

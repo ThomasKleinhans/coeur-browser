@@ -4,7 +4,7 @@ Run these commands in an interactive Windows desktop session from the repository
 Use the release executable and keep its packaged CEF files present.
 
 ```powershell
-$exe = (Resolve-Path .\target\release\rust_browser.exe).Path
+$exe = (Resolve-Path .\target\release\coeur_browser.exe).Path
 pwsh -NoProfile -File .\qa\browser-check.ps1 -Exe $exe -Mode Smoke
 pwsh -NoProfile -File .\qa\browser-check.ps1 -Exe $exe -Mode Benchmark -Runs 3
 ```

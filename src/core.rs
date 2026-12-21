@@ -46,6 +46,13 @@ pub enum Command {
     PaletteMode(String),
     PaletteRun(String),
     OpenSaved(String),
+    OpenFavorite(String),
+    AddressBlur,
+    FocusPage,
+    Menu,
+    MinimizeWindow,
+    MaximizeWindow,
+    CloseWindow,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -64,8 +71,8 @@ pub struct Tab {
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Theme {
-    #[default]
     Light,
+    #[default]
     Dark,
 }
 
@@ -308,7 +315,7 @@ pub fn safe_url(value: &str) -> bool {
 }
 
 pub fn resolve(input: &str) -> Result<String, String> {
-    resolve_with_search(input, || match std::env::var("RUST_BROWSER_SEARCH") {
+    resolve_with_search(input, || match std::env::var("COEUR_BROWSER_SEARCH") {
         Ok(template) => Ok(template),
         Err(std::env::VarError::NotPresent) => Ok(DEFAULT_SEARCH.to_owned()),
         Err(_) => Err("Search URL is unreadable".to_owned()),
@@ -321,7 +328,7 @@ fn resolve_with_search(
 ) -> Result<String, String> {
     let value = input.trim();
     if value.is_empty() || input.chars().any(char::is_control) {
-        return Err("Enter a web address or search term".to_owned());
+        return Err("Saisissez une adresse web ou une recherche".to_owned());
     }
     if let Some(url) = parse_web_url(value) {
         return Ok(url.into());
@@ -339,7 +346,7 @@ fn resolve_with_search(
     }
     let first_word = value.split_whitespace().next().unwrap_or_default();
     if value.starts_with(['/', '\\']) || first_word.contains([':', '\\']) {
-        return Err("Only HTTP and HTTPS web addresses are supported".to_owned());
+        return Err("Seules les adresses HTTP et HTTPS sont prises en charge".to_owned());
     }
     let template = search_template()?;
     let Some((before, after)) = template.split_once("{query}") else {
@@ -396,7 +403,7 @@ mod tests {
     #[test]
     fn session_round_trip_updates_atomically_and_rejects_bad_state() {
         let dir = std::env::temp_dir().join(format!(
-            "rust-browser-unit-{}-{}",
+            "coeur-browser-unit-{}-{}",
             std::process::id(),
             TEMP_FILE_SEQUENCE.fetch_add(1, Ordering::Relaxed)
         ));
@@ -413,6 +420,7 @@ mod tests {
         session.new_tab("https://www.iana.org/?q=synthetic-secret".to_owned());
         session.save(&dir.0).unwrap();
         session.tabs[0].protected = true;
+        assert_eq!(session.theme, Theme::Dark);
         session.theme = session.theme.toggled();
         for index in 3..=101 {
             session.new_tab(format!("https://example.org/{index}"));
@@ -422,7 +430,7 @@ mod tests {
         session.save(&dir.0).unwrap();
         let mut restored = Session::load(&dir.0, START).unwrap();
         assert_eq!(restored.tabs, session.tabs);
-        assert_eq!(restored.theme, Theme::Dark);
+        assert_eq!(restored.theme, Theme::Light);
         assert_eq!(restored.active, first);
         assert_eq!(restored.new_tab(START.to_owned()), 102);
         let path = dir.0.join(SESSION_FILE);

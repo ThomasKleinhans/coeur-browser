@@ -1,4 +1,4 @@
-# Rust Browser 0.0.3
+# Coeur Browser 0.0.3
 
 A Windows 11 x86-64 browser prototype built with Rust and Chromium Embedded Framework (CEF). Its native controls cover navigation, tabs, optional tab sleep, and browser-process resource use. See the [changelog](CHANGELOG.md), [tab architecture decision](docs/adr/0002-tabs.md), and [resource manager decision](docs/adr/0003-resources.md).
 
@@ -9,10 +9,10 @@ Install stable Rust with the `x86_64-pc-windows-msvc` toolchain, Visual Studio B
 ```powershell
 rustup component add rustfmt clippy
 . .\build.ps1
-.\target\release\rust_browser.exe
+.\target\release\coeur_browser.exe
 ```
 
-The script obtains the pinned Windows x64 CEF SDK, verifies its SHA-256 digest, and builds with the Cargo lockfile. It puts the renamed CEF bootstrap, `rust_browser.dll`, the CEF runtime DLLs, resources, locales, and CEF license and credits in `target/release`. Keep the staged files together when moving or comparing builds. Keep a complete copy of the previous staging directory if you need to roll back. The dot-sourced command sets up the import-library path for Cargo commands in the current shell. The build pairs cef-rs `158.1.1+158.0.7` with CEF `158.0.7` and Chromium `158.0.8127.108`. [cef-rs](https://github.com/tauri-apps/cef-rs/tree/6c4b3df07387a600a2dc77e0a8cf2f4c87cdcb46) · [CEF Automated Builds](https://cef-builds.spotifycdn.com/index.html)
+The script obtains the pinned Windows x64 CEF SDK, verifies its SHA-256 digest, and builds with the Cargo lockfile. It puts the renamed CEF bootstrap, `coeur_browser.dll`, the CEF runtime DLLs, resources, locales, and CEF license and credits in `target/release`. Keep the staged files together when moving or comparing builds. Keep a complete copy of the previous staging directory if you need to roll back. The dot-sourced command sets up the import-library path for Cargo commands in the current shell. The build pairs cef-rs `158.1.1+158.0.7` with CEF `158.0.7` and Chromium `158.0.8127.108`. [cef-rs](https://github.com/tauri-apps/cef-rs/tree/6c4b3df07387a600a2dc77e0a8cf2f4c87cdcb46) · [CEF Automated Builds](https://cef-builds.spotifycdn.com/index.html)
 
 ```powershell
 cargo fmt --all -- --check
@@ -39,39 +39,43 @@ cargo test --locked --workspace
 
 ### Search and local data
 
-The address field accepts HTTP and HTTPS URLs, adds HTTPS to recognized bare hosts such as `example.com`, and sends ordinary search terms to DuckDuckGo by default. Change the provider in the launch shell by setting `RUST_BROWSER_SEARCH` to an HTTPS URL with exactly one `{query}` placeholder in its query string. The application URL-encodes the term before substitution. The configured provider receives submitted terms.
+The address field accepts HTTP and HTTPS URLs, adds HTTPS to recognized bare hosts such as `example.com`, and sends ordinary search terms to DuckDuckGo by default. Change the provider in the launch shell by setting `COEUR_BROWSER_SEARCH` to an HTTPS URL with exactly one `{query}` placeholder in its query string. The application URL-encodes the term before substitution. The configured provider receives submitted terms.
 
 ```powershell
-$env:RUST_BROWSER_SEARCH = 'https://www.google.com/search?q={query}'
-.\target\release\rust_browser.exe
+$env:COEUR_BROWSER_SEARCH = 'https://www.google.com/search?q={query}'
+.\target\release\coeur_browser.exe
 ```
 
-The default profile is `%LOCALAPPDATA%\RustBrowser`. It holds Chromium's browsing data and the Windows user-protected `tabs.dat` snapshot. The snapshot contains tab IDs, order, titles, full URLs, sleep protection, and the active tab. Windows [DPAPI](https://learn.microsoft.com/en-us/windows/win32/api/dpapi/nf-dpapi-cryptprotectdata) protects the snapshot for the current user. Programs running under that account may still read it. Full URLs can include private terms and parameters. This protection applies only to the snapshot. If it cannot be restored, close the browser and move `tabs.dat` to a safe backup before starting fresh. A normal shutdown saves the session. The snapshot also holds workspace names and order, pinned tabs, favourites, up to 160 history entries and up to 32 recently closed tabs. A restart restores URLs and titles, with no browser back/forward history or form state restored by the tab model.
+The default profile is `%LOCALAPPDATA%\CoeurBrowser`. It holds Chromium's browsing data and the Windows user-protected `tabs.dat` snapshot. The snapshot contains tab IDs, order, titles, full URLs, sleep protection, and the active tab. Windows [DPAPI](https://learn.microsoft.com/en-us/windows/win32/api/dpapi/nf-dpapi-cryptprotectdata) protects the snapshot for the current user. Programs running under that account may still read it. Full URLs can include private terms and parameters. This protection applies only to the snapshot. If it cannot be restored, close the browser and move `tabs.dat` to a safe backup before starting fresh. A normal shutdown saves the session. The snapshot also holds workspace names and order, pinned tabs, favourites, up to 160 history entries and up to 32 recently closed tabs. A restart restores URLs and titles, with no browser back/forward history or form state restored by the tab model.
 
-Set `RUST_BROWSER_PROFILE` to another absolute path for a separate local profile. The QA harness also sets `RUST_BROWSER_URL` to a loopback start page and supplies a fresh temporary profile.
+Set `COEUR_BROWSER_PROFILE` to another absolute path for a separate local profile. The QA harness also sets `COEUR_BROWSER_URL` to a loopback start page and supplies a fresh temporary profile.
 
 ### Native shell
 
-The sidebar lists the current page of vertical tabs. **Previous page** and
-**Next page** select the first tab of the adjacent page. Keyboard focus can
-reach the native buttons via Tab, and Ctrl+Tab cycles through all tabs.
-Ctrl+L selects the address. Open **Settings** with its button or Ctrl+comma,
-then choose the light or dark shell theme. The theme is stored in the
-protected session on normal exit.
+The sidebar holds the navigation buttons, up to four recent favourites as
+tiles, the vertical tabs and the workspaces. When the tabs do not all fit,
+**Précédents** and **Suivants** show the adjacent page. A tab shows its close
+button on hover or when selected. Keyboard focus reaches the native buttons
+via Tab, and Ctrl+Tab cycles through all tabs.
 
-The address row distinguishes HTTP and HTTPS and shows loading. The scheme
-is descriptive. Certificate failures appear in the page status and Chromium
-keeps control of certificate validation. Tab prefixes show live, loading,
-error, protected, sleeping and restored metadata states. The shell theme
-covers the native browser controls. Web content and Windows decorations use
-their own appearance.
+The address bar shows the site and the page title. Click it or press Ctrl+L to
+edit the full URL. Escape restores the URL, then returns to the page. A padlock
+marks HTTPS and a globe marks other schemes. The icon is descriptive.
+Certificate failures appear in the page status and Chromium keeps control of
+certificate validation.
+
+The star adds the page to the favourites. The puzzle button opens a menu with
+the command palette, favourites, history, theme and settings. Extensions are
+not supported, and the menu says so. Settings also open with Ctrl+comma. The
+shell starts in the dark theme and stores the chosen theme in the protected
+session on normal exit. Web content keeps its own appearance.
 
 See [v0.0.4 smoke checks and captures](qa/v0.0.4.md) and the [design decision](docs/adr/0004-native-shell.md).
 
 ### Workspaces and command palette
 
-The sidebar footer shows the active workspace and up to six coloured
-workspace buttons. Use **+** to create a workspace and **Ctrl+Shift+Left/Right**
+The sidebar footer shows up to six coloured workspace dots. Each workspace
+tints the whole shell with its colour. Use **+** to create a workspace and **Ctrl+Shift+Left/Right**
 to switch. The bar lists the selected workspace's tabs. A workspace remembers
 its selected tab. When reopening the app, the other tabs load on demand.
 All workspaces share one Chromium profile and its site data.
@@ -83,28 +87,26 @@ All workspaces share one Chromium profile and its site data.
   Enter. **Ctrl+Shift+T** reopens the most recently closed tab in its workspace.
 - **Ctrl+D** toggles the current page in favourites. Search with `favoris:`
   or `historique:` to show only that section. **Ctrl+Shift+B** toggles the sidebar.
-- Use **⋯** to switch between the light and dark themes. The dark theme uses
-  the supplied burgundy design as a reference. The central area displays the
-  open website. Mail, calendar, music, notes, downloads and split view appear
-  as disabled controls.
+
+Downloads are not available yet and their button is disabled.
 
 See the [v0.0.5 Windows checks](qa/v0.0.5.md).
 
 ### Tab sleep and resource use
 
-- **Allow auto sleep** then **Confirm auto sleep** permits one discard of the selected page after you switch away. Choose **Revoke auto sleep** to withdraw permission while the page is selected. Navigating, reactivating the page, or interacting with content revokes consent. The policy leaves unapproved pages live.
-- **Sleep tab** then **Confirm sleep** switches to another tab and asks CEF to close the selected page. At least two tabs are required. The tab stays in the sidebar and selecting it opens a fresh view at the retained URL. Save your work first. Page history, script state, form edits, and reading position can be lost when a view closes.
-- **Protect tab** prevents both automatic and manual sleep. This preference survives normal shutdown. The browser also excludes pages that are loading, have observed interaction or capture, or display a page error. CEF can report capture, while the app relies on explicit consent and tab protection for cases such as playback, picture-in-picture, and script-managed drafts.
-- The sidebar shows `[L]` for an ordinary live tab, `[-]` for an unloaded session tab, `[Z]` for a tab put to sleep, `[?]` for a pending sleep request, `[P]` for a protected live tab, and `[A]` for a live tab with automatic sleep permission. The resource row shows process-tree private commit, CPU as a percentage of one logical core, observed process count, live and asleep counts, and the most recent sleep reason.
+- **Autoriser la veille auto** then **Confirmer la veille auto** permits one discard of the selected page after you switch away. Choose **Refuser la veille auto** to withdraw permission while the page is selected. Navigating, reactivating the page, or interacting with content revokes consent. The policy leaves unapproved pages live.
+- **Mettre en veille** then **Confirmer la veille** switches to another tab and asks CEF to close the selected page. At least two tabs are required. The tab stays in the sidebar and selecting it opens a fresh view at the retained URL. Save your work first. Page history, script state, form edits, and reading position can be lost when a view closes.
+- **Protéger l’onglet** prevents both automatic and manual sleep. This preference survives normal shutdown. The browser also excludes pages that are loading, have observed interaction or capture, or display a page error. CEF can report capture, while the app relies on explicit consent and tab protection for cases such as playback, picture-in-picture, and script-managed drafts.
+- A page that is not in memory has a faded badge in the sidebar. Accessible names also announce loading, errors, sleep and protection. The resource row shows process-tree private commit, CPU as a percentage of one logical core, observed process count, live and asleep counts, and the most recent sleep reason.
 
 Set these environment variables in the launch shell to tune automatic sleep. Restart the browser to apply changes.
 
 | Variable | Default | Effect |
 | --- | ---: | --- |
-| `RUST_BROWSER_BUDGET_MIB` | 2048 | Soft process-tree private commit threshold in MiB. `0` disables pressure from this threshold. |
-| `RUST_BROWSER_MAX_LIVE` | 12 | Soft live view threshold, including protected views. `0` disables this trigger. |
-| `RUST_BROWSER_IDLE_SECS` | 1800 | Maximum eligible idle time before an idle-triggered sleep. `0` disables this trigger. |
-| `RUST_BROWSER_COOLDOWN_SECS` | 60 | Minimum age of the live view and minimum time since it moved to the background. The minimum accepted effective value is one second. |
+| `COEUR_BROWSER_BUDGET_MIB` | 2048 | Soft process-tree private commit threshold in MiB. `0` disables pressure from this threshold. |
+| `COEUR_BROWSER_MAX_LIVE` | 12 | Soft live view threshold, including protected views. `0` disables this trigger. |
+| `COEUR_BROWSER_IDLE_SECS` | 1800 | Maximum eligible idle time before an idle-triggered sleep. `0` disables this trigger. |
+| `COEUR_BROWSER_COOLDOWN_SECS` | 60 | Minimum age of the live view and minimum time since it moved to the background. The minimum accepted effective value is one second. |
 
 The policy takes the least recently active eligible tab and closes at most one view at a time. If each background tab is protected or ineligible, the browser can exceed the targets. RAM and CPU are estimates for the observed process tree. Shared processes prevent meaningful per-tab attribution.
 
@@ -113,7 +115,7 @@ The policy takes the least recently active eligible tab and closes at most one v
 See [v0.0.2 validation](qa/v0.0.2.md) for the automated two-launch tab test, sandbox check and measured results.
 
 ```powershell
-$exe = (Resolve-Path .\target\release\rust_browser.exe).Path
+$exe = (Resolve-Path .\target\release\coeur_browser.exe).Path
 pwsh -NoProfile -File .\qa\browser-check.ps1 -Exe $exe -Mode Smoke
 pwsh -NoProfile -File .\qa\browser-check.ps1 -Exe $exe -Mode Benchmark -Runs 3
 ```
@@ -125,15 +127,15 @@ The v0.0.3 comparator uses Python 3.11 or later with `psutil` installed and an i
 ```powershell
 . .\build.ps1
 cargo build --locked --release --features resource-bench
-python .\benchmarks\compare.py --browser rust --tabs 50 --runs 3 --out target/loaded-50.json
-python .\benchmarks\compare.py --browser rust --tabs 50 --runs 3 --managed --out target/managed-50.json
+python .\benchmarks\compare.py --browser coeur --tabs 50 --runs 3 --out target/loaded-50.json
+python .\benchmarks\compare.py --browser coeur --tabs 50 --runs 3 --managed --out target/managed-50.json
 ```
 
-For a quick, network-independent CI check after staging and dependency provisioning, run `python .\benchmarks\compare.py --browser rust --tabs 1 --runs 1 --settle 1 --seconds 2 --timeout 30 --out target/ci-browser.json` on an interactive Windows runner. This checks launch, loopback readiness, measurement, and shutdown. It has no performance threshold.
+For a quick, network-independent CI check after staging and dependency provisioning, run `python .\benchmarks\compare.py --browser coeur --tabs 1 --runs 1 --settle 1 --seconds 2 --timeout 30 --out target/ci-browser.json` on an interactive Windows runner. This checks launch, loopback readiness, measurement, and shutdown. It has no performance threshold.
 
 Run the comparator for `--browser zen`, `--browser firefox`, and `--browser chrome` without `--managed` on the same machine. Pass `--exe` with an absolute path for a nonstandard install. Use the same `--tabs` value (1, 10, or 50), settle duration, and sample duration. The same loopback page and per-tab allocation are used across browsers, with a fresh isolated profile for each run. Keep runs sequential. Record the OS build, GPU and driver, power mode, display scale, and observed window sizes. Require successful page readiness and process exit before interpreting results. Compare the managed variant separately from the fully loaded variants because discarded pages retain metadata only. See [project status](STATUS.md) for recorded validation.
 
-For the comparison with equal tab residency, use the [matched Firefox and Rust Browser benchmark](benchmarks/results/2026-12-20-0cc048f/report.md). It documents the local GeckoDriver prerequisite and compares both builds with the same 35 of 50 tabs discarded.
+For the comparison with equal tab residency, use the [matched Firefox and Coeur Browser benchmark](benchmarks/results/2026-12-20-0cc048f/report.md). It documents the local GeckoDriver prerequisite and compares both builds with the same 35 of 50 tabs discarded.
 
 ## Architecture
 
