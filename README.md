@@ -1,6 +1,8 @@
-# Coeur Browser 0.0.3
+# Coeur Browser
 
-A Windows 11 x86-64 browser prototype built with Rust and Chromium Embedded Framework (CEF). Its native controls cover navigation, tabs, optional tab sleep, and browser-process resource use. See the [changelog](CHANGELOG.md), [tab architecture decision](docs/adr/0002-tabs.md), and [resource manager decision](docs/adr/0003-resources.md).
+A Windows 11 x86-64 browser prototype built with Rust and Chromium Embedded Framework (CEF). It aims for low memory and CPU use, with a native shell for tabs, workspaces, optional tab sleep and resource use. See the [changelog](CHANGELOG.md), [tab architecture decision](docs/adr/0002-tabs.md), and [resource manager decision](docs/adr/0003-resources.md).
+
+This is an early, unsigned development build. Do not use it for sensitive accounts.
 
 ## Build and run
 
@@ -24,7 +26,7 @@ cargo test --locked --workspace
 
 1. Launch the release executable. A fresh profile opens `https://example.com/`.
 2. Press Ctrl+T to create a tab. Enter `https://www.iana.org/` and press Enter. Follow a link and use Back, Forward, and Reload. Try Stop during a load.
-3. Switch tabs with Ctrl+Tab. Close a tab with Ctrl+W and reopen it with Ctrl+Shift+T. With more than five tabs, use the arrows at either end of the tab row to move between groups of five.
+3. Switch tabs with Ctrl+Tab. Close a tab with Ctrl+W and reopen it with Ctrl+Shift+T. When the tabs do not all fit in the sidebar, use **Previous** and **Next**.
 4. Close the window and relaunch with the same profile. The previously selected tab opens automatically. Select another restored tab to load its page. Close every tab until one remains, then close that last tab to exit. Relaunch to restore it.
 5. To check pointer and keyboard input, use Tab in a page, scroll, and resize the window. Run the smoke test for a bounded check that the observed browser process tree exits.
 
@@ -70,7 +72,7 @@ not supported, and the menu says so. Settings also open with Ctrl+comma. The
 shell starts in the dark theme and stores the chosen theme in the protected
 session on normal exit. Web content keeps its own appearance.
 
-See [v0.0.4 smoke checks and captures](qa/v0.0.4.md) and the [design decision](docs/adr/0004-native-shell.md).
+See the [design decision](docs/adr/0004-native-shell.md).
 
 ### Workspaces and command palette
 
@@ -89,8 +91,6 @@ All workspaces share one Chromium profile and its site data.
   or `history:` to show only that section. **Ctrl+Shift+B** toggles the sidebar.
 
 Downloads are not available yet and their button is disabled.
-
-See the [v0.0.5 Windows checks](qa/v0.0.5.md).
 
 ### Tab sleep and resource use
 
@@ -112,30 +112,7 @@ The policy takes the least recently active eligible tab and closes at most one v
 
 ### Smoke test and benchmarks
 
-See [v0.0.2 validation](qa/v0.0.2.md) for the automated two-launch tab test, sandbox check and measured results.
-
-```powershell
-$exe = (Resolve-Path .\target\release\coeur_browser.exe).Path
-pwsh -NoProfile -File .\qa\browser-check.ps1 -Exe $exe -Mode Smoke
-pwsh -NoProfile -File .\qa\browser-check.ps1 -Exe $exe -Mode Benchmark -Runs 3
-```
-
-The PowerShell benchmark records private commit, CPU, observed process counts, and readiness and shutdown times with fresh profiles. See the [original benchmark protocol](qa/README.md) for its sampling and timing.
-
-The v0.0.3 comparator uses Python 3.11 or later with `psutil` installed and an interactive Windows desktop. Build the instrumented DLL after staging the regular release. This replaces the DLL in `target/release`. Run `. .\build.ps1` again to restore the normal build afterward.
-
-```powershell
-. .\build.ps1
-cargo build --locked --release --features resource-bench
-python .\benchmarks\compare.py --browser coeur --tabs 50 --runs 3 --out target/loaded-50.json
-python .\benchmarks\compare.py --browser coeur --tabs 50 --runs 3 --managed --out target/managed-50.json
-```
-
-For a quick, network-independent CI check after staging and dependency provisioning, run `python .\benchmarks\compare.py --browser coeur --tabs 1 --runs 1 --settle 1 --seconds 2 --timeout 30 --out target/ci-browser.json` on an interactive Windows runner. This checks launch, loopback readiness, measurement, and shutdown. It has no performance threshold.
-
-Run the comparator for `--browser zen`, `--browser firefox`, and `--browser chrome` without `--managed` on the same machine. Pass `--exe` with an absolute path for a nonstandard install. Use the same `--tabs` value (1, 10, or 50), settle duration, and sample duration. The same loopback page and per-tab allocation are used across browsers, with a fresh isolated profile for each run. Keep runs sequential. Record the OS build, GPU and driver, power mode, display scale, and observed window sizes. Require successful page readiness and process exit before interpreting results. Compare the managed variant separately from the fully loaded variants because discarded pages retain metadata only. See [project status](STATUS.md) for recorded validation.
-
-For the comparison with equal tab residency, use the [matched Firefox and Coeur Browser benchmark](benchmarks/results/2026-12-20-0cc048f/report.md). It documents the local GeckoDriver prerequisite and compares both builds with the same 35 of 50 tabs discarded.
+See the [Windows checks](qa/README.md) and the [benchmarks](benchmarks/README.md).
 
 ## Architecture
 
@@ -153,13 +130,5 @@ The Windows entry point uses CEF's matching sandbox-enabled bootstrap executable
 ## Scope and limitations
 
 - The supported target is Windows 11 x86-64. The prototype has one window. User-initiated HTTP(S) links that request a supported tab disposition can open a new tab. Other pop-ups are blocked. Downloads are disabled and show a status message.
-- Restored background tabs initially use only session metadata. A live background view keeps its Chromium state until closed or discarded. This release implements discard and reload. Multi-window support, extensions, workspaces, private browsing mode, and synchronization remain outside scope.
-- The loopback fixture establishes one reproducible baseline. Web compatibility, hardware acceleration across drivers, IME, accessibility, and mixed-DPI behavior each need broader coverage.
-
-## 0.0.1 reference validation on Windows 11 build 26300
-
-The release build rendered Example Domain and IANA. Address entry, Enter, Back, Forward, Reload and maximized layout were exercised. Closing during a pending loopback response returned 0. An invalid fixture URL returned 1. No prototype processes remained. See the [measured baseline](qa/README.md#001-reference-run).
-
-The native toolbar also exposes Chromium menu and profile controls. Page-requested popups are blocked. Click the address field to edit it. Keyboard-only focus transfer, manual edge dragging, IME and mixed-DPI behavior require more testing. The sampled browser, renderer, GPU and utility processes had no sandbox-disabling switch. Subsequent checks confirmed restricted renderer tokens. The forced toolbar-failure path was not tested. This is an unsigned development build.
-
-The reference machine used a temporary Rust installation under target, rust-lld and extracted MSVC and Windows SDK libraries. The SDK extractor could not create a versioned include symlink. The direct C API build succeeded with the extracted libraries. Use the standard prerequisites above on a fresh machine. Deleting target on the reference machine also removes its temporary toolchain.
+- Restored background tabs initially use only session metadata. A live background view keeps its Chromium state until closed or discarded. This release implements discard and reload. Multi-window support, extensions, private browsing mode, and synchronization are not available.
+- Web compatibility, hardware acceleration across drivers, IME, accessibility, and mixed-DPI behavior need broader coverage.

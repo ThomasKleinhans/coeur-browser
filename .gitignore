@@ -1,1 +1,24 @@
+# Build output, CEF SDK and local test results
 /target/
+/benchmarks/results/
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+
+# Editors and operating systems
+.idea/
+.vs/
+.vscode/
+*.swp
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Local configuration, secrets and logs
+.env
+.env.*
+!.env.example
+*.pem
+*.log

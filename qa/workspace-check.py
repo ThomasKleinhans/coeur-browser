@@ -1,4 +1,4 @@
-"""Exercise the native v0.0.5 workspace controls on an interactive Windows desktop."""
+"""Exercise the native workspace controls on an interactive Windows desktop."""
 
 import argparse
 import ctypes as C
