@@ -206,6 +206,7 @@ impl Shell {
         } else if event_pending(id)
             || (self.session.active().protected || self.session.active().pinned)
             || self.resources.pending.contains_key(&id)
+            || self.sources.values().any(|&tab| tab == id)
             || self.live.get(&id).is_none_or(|p| !p.can_sleep())
         {
             self.error =
@@ -232,6 +233,7 @@ impl Shell {
 
     fn begin_sleep(&mut self, id: Id, reason: &'static str) {
         if event_pending(id)
+            || self.sources.values().any(|&tab| tab == id)
             || id == self.session.active
             || self.shutdown_request.is_some()
             || self.resources.pending.contains_key(&id)
@@ -293,7 +295,9 @@ impl Shell {
                     id: tab.id,
                     active: tab.id == self.session.active,
                     loading: p.loading,
-                    protected: tab.protected || tab.pinned,
+                    protected: tab.protected
+                        || tab.pinned
+                        || self.sources.values().any(|&source| source == tab.id),
                     consented: p.activity.allowed && p.can_sleep(),
                     media: p.activity.capture,
                     idle: p.activity.hidden.elapsed(),

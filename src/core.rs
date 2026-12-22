@@ -6,7 +6,9 @@ use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use url::Url;
 
+mod downloads;
 mod productivity;
+pub use downloads::{Download, Downloads, Progress, VISIBLE_DOWNLOADS, file_name};
 pub use productivity::{MAX_WORKSPACES, PageRecord, Workspace, clean_label};
 
 pub type Id = u64;
@@ -50,6 +52,10 @@ pub enum Command {
     AddressBlur,
     FocusPage,
     Menu,
+    Downloads,
+    CancelDownload(u32),
+    ShowDownload(u32),
+    ClearDownloads,
     MinimizeWindow,
     MaximizeWindow,
     CloseWindow,

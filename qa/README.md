@@ -54,6 +54,18 @@ try {
 Requires Python 3.11 or later. Checks position, history, session storage and
 submitted forms after sleep, then the position after a restart.
 
+## Downloads
+
+Build with `tab-smoke` as above, then:
+
+```powershell
+python qa/downloads-check.py --exe $exe
+```
+
+That build saves in a temporary folder without the Windows dialog. The check
+covers names, the web origin mark, cancel, broken transfers and the
+confirmation before closing. Check the save dialog by hand in a normal build.
+
 ## Sandbox
 
 ```powershell

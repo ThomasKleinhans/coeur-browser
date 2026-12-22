@@ -44,6 +44,7 @@ cargo test --locked --workspace
 | Next / Previous tab | Ctrl+Tab / Ctrl+Shift+Tab |
 | Back / Forward | Alt+Left / Alt+Right |
 | Reload | Ctrl+R or F5 |
+| Downloads | Ctrl+J |
 
 ### Search and local data
 
@@ -96,7 +97,14 @@ All workspaces share one Chromium profile and its site data.
 - **Ctrl+D** toggles the current page in favourites. Search with `favourites:`
   or `history:` to show only that section. **Ctrl+Shift+B** toggles the sidebar.
 
-Downloads are not available yet and their button is disabled.
+### Downloads
+
+Windows asks for a name and a folder before each file is saved. The arrow at the
+bottom of the sidebar, or **Ctrl+J**, shows the downloads since the browser
+started, with their progress and any error. Cancel a transfer there, or show a
+finished file in its folder. The browser never opens a file itself. Closing a tab
+or the window during a download asks you to close it again, which cancels the
+transfer. Pause and resume are not available. See the [decision](docs/adr/0007-downloads.md).
 
 ### Tab sleep and resource use
 
@@ -135,7 +143,7 @@ The Windows entry point uses CEF's matching sandbox-enabled bootstrap executable
 
 ## Scope and limitations
 
-- The supported target is Windows 11 x86-64. The prototype has one window. User-initiated HTTP(S) links that request a supported tab disposition can open a new tab. Other pop-ups are blocked. Downloads are disabled and show a status message.
+- The supported target is Windows 11 x86-64. The prototype has one window. User-initiated HTTP(S) links that request a supported tab disposition can open a new tab. Other pop-ups and links to other programs are blocked.
 - Restored background tabs initially use only session metadata. A live background view keeps its Chromium state until closed or discarded. This release implements discard and reload. Multi-window support, extensions, private browsing mode, and synchronization are not available.
 - Web compatibility, hardware acceleration across drivers, IME, accessibility, and mixed-DPI behavior need broader coverage.
 

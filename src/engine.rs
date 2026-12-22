@@ -1,10 +1,14 @@
 //! CEF owns these handlers. Only copied values leave the UI-thread callbacks,
 //! so queued events never retain a browser, a frame or a borrowed CEF string.
 use crate::{
-    core::{Id, safe_url},
+    core::{Download, Id, safe_url},
     ui::event,
 };
 use cef::*;
+
+mod downloads;
+use downloads::Transfers;
+pub use downloads::cancel_download;
 
 pub enum Event {
     Interaction,
@@ -18,6 +22,7 @@ pub enum Event {
     Loading(bool, bool, bool),
     Error(String),
     Popup(String),
+    Download(Download),
     Crashed,
     Ready,
     Closed,
@@ -35,7 +40,7 @@ wrap_client! {
         fn display_handler(&self) -> Option<DisplayHandler> { Some(Display::new(self.id)) }
         fn load_handler(&self) -> Option<LoadHandler> { Some(Load::new(self.id)) }
         fn request_handler(&self) -> Option<RequestHandler> { Some(Navigation::new(self.id)) }
-        fn download_handler(&self) -> Option<DownloadHandler> { Some(Downloads::new(self.id)) }
+        fn download_handler(&self) -> Option<DownloadHandler> { Some(Transfers::new(self.id)) }
     }
 }
 
@@ -129,6 +134,7 @@ wrap_life_span_handler! {
         }
 
         fn on_before_close(&self, _browser: Option<&mut Browser>) {
+            downloads::browser_closed(self.id);
             event(self.id, Event::Closed);
         }
     }
@@ -276,29 +282,6 @@ fn load_error(code: Errorcode) -> String {
         _ => return format!("The page did not load ({code:?})."),
     };
     cause.to_owned()
-}
-
-wrap_download_handler! {
-    struct Downloads { id: Id }
-    impl DownloadHandler {
-        fn can_download(
-            &self, _browser: Option<&mut Browser>, _url: Option<&CefString>, _method: Option<&CefString>,
-        ) -> i32 {
-            event(self.id, Event::Interaction);
-            event(self.id, Event::Error("Downloads are not available yet".into()));
-            0
-        }
-
-        fn on_before_download(
-            &self, _browser: Option<&mut Browser>, _item: Option<&mut DownloadItem>,
-            _name: Option<&CefString>, _callback: Option<&mut BeforeDownloadCallback>,
-        ) -> i32 {
-            // Claim the download without retaining or executing the continuation.
-            event(self.id, Event::Interaction);
-            event(self.id, Event::Error("Downloads are not available yet".into()));
-            1
-        }
-    }
 }
 
 #[cfg(test)]

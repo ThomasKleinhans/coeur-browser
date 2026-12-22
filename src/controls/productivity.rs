@@ -50,6 +50,8 @@ pub(super) struct Productivity {
     query: RefCell<String>,
     actions: Vec<LabelButton>,
     downloads: LabelButton,
+    transferring: Cell<usize>,
+    colors: Cell<Option<Palette>>,
     add: LabelButton,
 }
 
@@ -71,8 +73,12 @@ fn action_row(
 impl Productivity {
     pub fn install() -> Option<Self> {
         let (footer, layout) = stack(true, edges(0, 2, 0, 2), 0, AxisAlignment::CENTER)?;
-        let downloads = icon_control("Downloads · coming soon", ButtonAction::Readout, 34, 34)?;
-        downloads.set_enabled(0);
+        let downloads = icon_control(
+            "Downloads (Ctrl+J)",
+            ButtonAction::Fixed(Action::Downloads),
+            34,
+            34,
+        )?;
         add_button(&footer, &downloads);
         let spacer = || {
             let mut space = View::from(&panel_create(None)?);
@@ -147,20 +153,15 @@ impl Productivity {
             query: RefCell::default(),
             actions,
             downloads,
+            transferring: Cell::new(0),
+            colors: Cell::new(None),
             add,
         })
     }
 
     pub fn theme(&self, colors: &Palette) {
-        set_icon(
-            &self.downloads,
-            Icon::Download,
-            17.0,
-            (34, 34),
-            8.0,
-            colors,
-            colors.muted,
-        );
+        self.colors.set(Some(*colors));
+        self.paint_downloads();
         set_icon(
             &self.add,
             Icon::Add,
@@ -179,6 +180,39 @@ impl Productivity {
         {
             colors.button(button);
         }
+    }
+
+    fn paint_downloads(&self) {
+        let Some(colors) = self.colors.get() else {
+            return;
+        };
+        let color = if self.transferring.get() > 0 {
+            colors.star
+        } else {
+            colors.muted
+        };
+        let button = &self.downloads;
+        set_icon(button, Icon::Download, 17.0, (34, 34), 8.0, &colors, color);
+    }
+
+    /// The footer button is tinted while files are being transferred.
+    pub fn show_active(&self, count: usize) {
+        if self.transferring.replace(count) == count {
+            return;
+        }
+        self.paint_downloads();
+        let name = match count {
+            0 => "Downloads (Ctrl+J)".to_owned(),
+            1 => "Downloads (Ctrl+J), 1 in progress".to_owned(),
+            n => format!("Downloads (Ctrl+J), {n} in progress"),
+        };
+        label(&self.downloads, "", &name);
+        self.downloads
+            .set_tooltip_text(Some(&CefString::from(name.as_str())));
+    }
+
+    pub fn focus_downloads(&self) {
+        self.downloads.request_focus();
     }
 
     pub fn toggle(&self, initial: &str) -> bool {

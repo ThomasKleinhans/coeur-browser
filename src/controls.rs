@@ -12,12 +12,14 @@ use crate::{
 mod address;
 mod art;
 mod design;
+mod downloads;
 mod productivity;
 mod tabs;
 mod text_mask;
 use address::Address;
 use art::{Caption, Fills, Glyph, Icon};
 use design::*;
+use downloads::{DownloadList, Target};
 use productivity::Productivity;
 use tabs::{RowChrome, Shape, Tabs, Tiles};
 
@@ -69,6 +71,8 @@ enum Action {
     MaximizeWindow,
     CloseWindow,
     Menu,
+    Downloads,
+    ClearDownloads,
 }
 
 impl Action {
@@ -107,6 +111,8 @@ impl Action {
             Self::MaximizeWindow => Command::MaximizeWindow,
             Self::CloseWindow => Command::CloseWindow,
             Self::Menu => Command::Menu,
+            Self::Downloads => Command::Downloads,
+            Self::ClearDownloads => Command::ClearDownloads,
         });
     }
 }
@@ -122,6 +128,7 @@ enum ButtonAction {
     /// A favourite URL, or an empty slot that adds the current page.
     Tile(Rc<RefCell<Option<String>>>),
     Load(Rc<Cell<bool>>),
+    Download(Rc<Cell<Option<Target>>>),
 }
 
 wrap_button_delegate! {
@@ -173,6 +180,14 @@ wrap_button_delegate! {
                 }
                 ButtonAction::Load(loading) => {
                     command(if loading.get() { Command::Stop } else { Command::Reload });
+                }
+                ButtonAction::Download(target) => {
+                    if let Some(target) = target.get() {
+                        command(match target {
+                            Target::Cancel(id) => Command::CancelDownload(id),
+                            Target::Reveal(id) => Command::ShowDownload(id),
+                        });
+                    }
                 }
             }
         }
@@ -288,6 +303,7 @@ const MENU: &[(&str, Action)] = &[
     ("Search and commands", Action::Palette),
     ("Favourites", Action::Favorites),
     ("History", Action::History),
+    ("Downloads", Action::Downloads),
     ("Switch theme", Action::ToggleTheme),
     ("Settings (Ctrl+,)", Action::Settings),
 ];
@@ -346,6 +362,7 @@ pub struct Controls {
     tiles: Tiles,
     tabs: Tabs,
     productivity: Productivity,
+    downloads: DownloadList,
     favorite: LabelButton,
     favorite_state: Cell<Option<bool>>,
     menu_button: LabelButton,
@@ -584,6 +601,7 @@ impl Controls {
         }))?;
         let loading = Rc::new(Cell::new(false));
         let productivity = Productivity::install()?;
+        let downloads = DownloadList::install()?;
         let navigation = [
             Navigation::install(false, &loading)?,
             Navigation::install(true, &loading)?,
@@ -680,6 +698,7 @@ impl Controls {
         let (body, body_layout) = stack(false, edges(0, 7, 7, 7), 0, AxisAlignment::STRETCH)?;
         add_panel(&body, &settings_panel);
         add_panel(&body, &productivity.palette);
+        add_panel(&body, &downloads.panel);
         add_flex(&body, &body_layout, &frame);
         add_button(&body, &status);
         let (column, column_layout) = stack(false, edges(0, 0, 0, 0), 0, AxisAlignment::STRETCH)?;
@@ -729,6 +748,7 @@ impl Controls {
             tiles,
             tabs,
             productivity,
+            downloads,
             favorite,
             favorite_state: Cell::new(None),
             menu_button,
@@ -776,6 +796,7 @@ impl Controls {
         self.tiles.theme();
         self.tabs.theme(&colors);
         self.productivity.theme(&colors);
+        self.downloads.theme(&colors);
         set_icon(
             &self.menu_button,
             Icon::Extensions,
@@ -1023,6 +1044,18 @@ impl Controls {
         }
     }
 
+    /// Returns true when the window needs a new layout.
+    pub fn show_downloads(&self, downloads: &crate::core::Downloads) -> bool {
+        self.productivity.show_active(downloads.active());
+        self.downloads.update(downloads)
+    }
+
+    pub fn toggle_downloads(&self) {
+        if !self.downloads.toggle() {
+            self.productivity.focus_downloads();
+        }
+    }
+
     pub fn toggle_palette(&self) {
         if !self.productivity.toggle("") {
             self.focus();
@@ -1100,6 +1133,7 @@ impl Shortcut {
 const SHORTCUTS: &[Shortcut] = &[
     Shortcut::new(b'T' as i32, false, true, false, Action::New),
     Shortcut::new(b'K' as i32, false, true, false, Action::Palette),
+    Shortcut::new(b'J' as i32, false, true, false, Action::Downloads),
     Shortcut::new(b'D' as i32, false, true, false, Action::Favorite),
     Shortcut::new(b'B' as i32, true, true, false, Action::Compact),
     Shortcut::new(0x25, true, true, false, Action::PreviousWorkspace),

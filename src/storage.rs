@@ -1,5 +1,12 @@
-//! Windows profile protection. Called on startup and after the CEF loop exits.
-use std::ptr::{null, null_mut};
+//! Windows profile protection, called on startup and after the CEF loop exits,
+//! and the few shell calls that downloads need.
+use std::{
+    ffi::OsString,
+    os::windows::{ffi::OsStringExt, process::CommandExt},
+    path::{Path, PathBuf},
+    process::Command,
+    ptr::{null, null_mut},
+};
 use windows_sys::{
     Win32::{
         Foundation::LocalFree,
@@ -9,6 +16,12 @@ use windows_sys::{
         UI::WindowsAndMessaging::{MB_ICONERROR, MB_OK, MessageBoxW},
     },
     core::w,
+};
+
+#[cfg(not(feature = "tab-smoke"))]
+use windows_sys::Win32::{
+    System::Com::CoTaskMemFree,
+    UI::Shell::{FOLDERID_Downloads, SHGetKnownFolderPath},
 };
 
 pub fn protect(bytes: &[u8]) -> Result<Vec<u8>, String> {
@@ -62,6 +75,50 @@ fn transform(bytes: &[u8], protect: bool) -> Result<Vec<u8>, String> {
         data
     };
     Ok(result)
+}
+
+/// The user's Downloads folder, wherever Windows says it is.
+pub fn downloads_folder() -> Option<PathBuf> {
+    // The integration build must never write to the real folder.
+    #[cfg(feature = "tab-smoke")]
+    return std::env::var_os("COEUR_BROWSER_DOWNLOADS").map(PathBuf::from);
+    #[cfg(not(feature = "tab-smoke"))]
+    known_downloads_folder()
+}
+
+#[cfg(not(feature = "tab-smoke"))]
+fn known_downloads_folder() -> Option<PathBuf> {
+    let mut path = null_mut();
+    // SAFETY: The folder ID is a static and `path` is writable. The shell
+    // allocates a null-terminated string, freed once below even on failure.
+    unsafe {
+        let found = SHGetKnownFolderPath(&FOLDERID_Downloads, 0, null_mut(), &mut path) >= 0;
+        let folder = (found && !path.is_null()).then(|| {
+            let length = (0..).take_while(|&i| *path.add(i) != 0).count();
+            PathBuf::from(OsString::from_wide(std::slice::from_raw_parts(
+                path, length,
+            )))
+        });
+        CoTaskMemFree(path.cast());
+        folder.filter(|folder| folder.is_dir())
+    }
+}
+
+/// Selects the file in Explorer. The file itself is never opened.
+pub fn show_in_folder(path: &Path) -> bool {
+    let Some(text) = path.to_str().filter(|p| !p.contains('"')) else {
+        return false;
+    };
+    let explorer = std::env::var_os("SystemRoot")
+        .map(|root| PathBuf::from(root).join("explorer.exe"))
+        .filter(|program| program.is_absolute());
+    path.is_file()
+        && explorer.is_some_and(|program| {
+            Command::new(program)
+                .raw_arg(format!("/select,\"{text}\""))
+                .spawn()
+                .is_ok()
+        })
 }
 
 pub fn report_failure(window_failed: bool) {

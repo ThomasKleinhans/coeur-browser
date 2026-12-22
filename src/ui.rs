@@ -1,5 +1,7 @@
 #[cfg(feature = "resource-bench")]
 mod bench;
+#[cfg(feature = "tab-smoke")]
+mod downloads_check;
 mod resources;
 #[cfg(feature = "tab-smoke")]
 mod smoke;
@@ -8,7 +10,7 @@ mod wake;
 mod wake_check;
 use crate::{
     controls::{Controls, PageState, TabItem, site},
-    core::{self, Command, Id, Session},
+    core::{self, Command, Download, Downloads, Id, Progress, Session},
     engine::{self, Event},
 };
 use cef::*;
@@ -208,6 +210,12 @@ struct Shell {
     live: HashMap<Id, Live>,
     /// Views kept without a renderer, so Chromium retains their history.
     asleep: HashMap<Id, Live>,
+    downloads: Downloads,
+    /// Tab that last reported each active download.
+    sources: HashMap<u32, Id>,
+    discard_downloads: bool,
+    /// Tab whose close request was held back because it is downloading.
+    closing_source: Option<Id>,
     retiring: HashSet<Id>,
     pending_selection: Option<Id>,
     shutdown_request: Option<Id>,
@@ -320,8 +328,58 @@ impl Shell {
             },
             &self.session,
         );
+        self.controls.show_downloads(&self.downloads);
         self.window.layout();
         self.controls.update_geometry(&self.window);
+    }
+
+    fn stop_downloads(&mut self, tab: Id) {
+        let stopped: Vec<_> = self
+            .sources
+            .extract_if(|_, source| *source == tab)
+            .map(|(item, _)| item)
+            .collect();
+        for item in stopped {
+            engine::cancel_download(item);
+            if let Some(mut download) = self.downloads.get(item).cloned() {
+                download.progress = Progress::Canceled;
+                self.downloads.update(download);
+            }
+        }
+    }
+
+    fn download(&mut self, tab: Id, mut item: Download) {
+        // The path is empty before a destination is chosen, when there is
+        // nothing to show, and again once a transfer is canceled.
+        if item.path.as_os_str().is_empty() {
+            if let Some(known) = self.downloads.get(item.id) {
+                item.path.clone_from(&known.path);
+                item.name.clone_from(&known.name);
+            } else if !matches!(item.progress, Progress::Failed(_)) {
+                return;
+            }
+        }
+        let active = item.progress == Progress::Active;
+        let notice = match item.progress {
+            Progress::Active => format!("Downloading {}", item.name),
+            Progress::Done => format!("Downloaded {}", item.name),
+            Progress::Canceled => format!("Download canceled: {}", item.name),
+            Progress::Failed(reason) => format!("{}: {reason}", item.name),
+        };
+        if active {
+            self.sources.insert(item.id, tab);
+        } else {
+            self.sources.remove(&item.id);
+        }
+        if self.downloads.update(item) {
+            if self.downloads.active() == 0 {
+                self.discard_downloads = false;
+            }
+            self.error = core::clean_label(&notice, 160);
+            self.paint();
+        } else if self.controls.show_downloads(&self.downloads) {
+            self.window.layout();
+        }
     }
 
     fn handle(&mut self, msg: Message) {
@@ -355,7 +413,15 @@ impl Shell {
                 self.show();
             }
             Message::Shutdown => {
-                self.shutdown();
+                // Closing would cancel transfers. The second request confirms.
+                if self.downloads.active() > 0 && !self.discard_downloads {
+                    self.discard_downloads = true;
+                    self.error =
+                        "Downloads are in progress. Close again to cancel them and quit.".into();
+                    self.paint();
+                } else {
+                    self.shutdown();
+                }
             }
             Message::Command(cmd) => {
                 // A cancelled beforeunload leaves the page open. A subsequent
@@ -392,6 +458,7 @@ impl Shell {
                     }
                 }
             }
+            Message::Browser(id, Event::Download(item)) => self.download(id, item),
             Message::Browser(id, Event::Position(message, position)) => {
                 self.position_measured(id, message, position);
             }
@@ -460,6 +527,7 @@ impl Shell {
     }
 
     fn detach(&mut self, id: Id) {
+        self.stop_downloads(id);
         if let Some(page) = self.live.remove(&id) {
             self.retiring.insert(id);
             self.controls
@@ -487,6 +555,25 @@ impl Shell {
                 }
             }
             CloseWindow => self.window.close(),
+            Downloads => {
+                self.controls.toggle_downloads();
+                self.paint();
+            }
+            CancelDownload(item) => engine::cancel_download(item),
+            ShowDownload(item) => {
+                let shown = self
+                    .downloads
+                    .get(item)
+                    .is_some_and(|d| crate::storage::show_in_folder(&d.path));
+                if !shown {
+                    self.error = "This file was moved or deleted.".into();
+                    self.paint();
+                }
+            }
+            ClearDownloads => {
+                self.downloads.clear_finished();
+                self.paint();
+            }
             Settings => {
                 self.controls.toggle_settings();
                 self.paint();
@@ -671,6 +758,15 @@ impl Shell {
             self.window.close();
             return;
         }
+        // CEF stops reporting a transfer once its page is gone.
+        if self.sources.values().any(|&tab| tab == id)
+            && self.closing_source.replace(id) != Some(id)
+        {
+            self.error = "This tab is downloading a file. Close it again to cancel it.".into();
+            self.paint();
+            return;
+        }
+        self.closing_source = None;
         let selected = id == self.session.active;
         self.resources.sleeping.remove(&id);
         self.resources.pending.remove(&id);
@@ -778,6 +874,10 @@ pub fn open(session: Session, start: &str) -> bool {
         start: start.to_owned(),
         live: HashMap::new(),
         asleep: HashMap::new(),
+        downloads: Downloads::default(),
+        sources: HashMap::new(),
+        discard_downloads: false,
+        closing_source: None,
         retiring: HashSet::new(),
         pending_selection: None,
         shutdown_request: None,
@@ -794,6 +894,7 @@ pub fn open(session: Session, start: &str) -> bool {
     if crate::is_fixture_url(start) {
         smoke::start();
         wake_check::start();
+        downloads_check::start();
     }
     #[cfg(feature = "resource-bench")]
     if crate::is_fixture_url(start) {
