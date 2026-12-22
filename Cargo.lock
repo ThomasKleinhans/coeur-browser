@@ -278,7 +278,7 @@ dependencies = [
 
 [[package]]
 name = "coeur-browser"
-version = "0.0.7"
+version = "0.1.0"
 dependencies = [
  "adblock",
  "cef",

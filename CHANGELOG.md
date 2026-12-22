@@ -1,7 +1,9 @@
 # Changelog
 
-## Unreleased
+## 0.1.0
 
+- The window moves when you drag an empty part of the top bar. A double click maximizes or restores it, and it snaps to the edges of the screen like other windows.
+- `install.cmd`, in the zip, installs Coeur for the current Windows user without administrator rights, with a Start menu shortcut. It also updates an installed version. Uninstall from the Windows settings. Tabs, favourites and site data stay.
 - Unused tabs now go to sleep by themselves, which is on by default. Coeur first checks that a reload loses nothing: typed text, playing media, calls, downloads, unsaved work and sites that may notify you keep a tab awake. **Settings > Sleep and memory** has a switch and the limits, and **Keep awake** protects one tab. This replaces **Can sleep by itself**.
 - A tab whose reload gets no answer when it wakes is loaded again after three seconds.
 - Import favourites from Chrome, Edge, Brave, Vivaldi, Chromium, Opera, Firefox, Zen, LibreWolf and Waterfox, with their folders. The favourites page groups them by folder.
