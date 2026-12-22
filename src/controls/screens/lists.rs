@@ -145,6 +145,14 @@ pub(in super::super) fn results(session: &Session, open: &Open) -> Results {
     found
 }
 
+/// Words for the line that Enter runs.
+pub(crate) fn choice(session: &Session, open: &Open) -> Option<String> {
+    let line = results(session, open).into_iter().nth(open.chosen?)?.line;
+    let parts = [line.title, line.detail, line.note];
+    let parts: Vec<_> = parts.into_iter().filter(|part| !part.is_empty()).collect();
+    Some(parts.join(", "))
+}
+
 /// Panel that covers the address pill, whose text line stays in place.
 pub(in super::super) fn address(
     status: &Status,

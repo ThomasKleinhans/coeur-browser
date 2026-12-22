@@ -168,6 +168,9 @@ pub(in super::super) fn settings(
             line,
             Command::OpenPage(Page::Settings(entry)),
         );
+        if selected && let Some(Item::Press(_, press)) = scene.items.last_mut() {
+            press.name.push_str(", selected");
+        }
         y += 36;
     }
     let mut rows = Rows {
@@ -661,6 +664,7 @@ fn shortcuts(rows: &mut Rows) {
                 ("Downloads", "Ctrl+J"),
                 ("Show or hide the sidebar", "Ctrl+Shift+B"),
                 ("Settings", "Ctrl+,"),
+                ("Page, address bar or tabs", "F6, Shift+F6"),
             ],
         ),
     ];

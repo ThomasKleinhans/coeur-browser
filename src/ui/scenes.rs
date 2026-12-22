@@ -136,17 +136,30 @@ fn scene(index: usize, start: &str) -> Option<(&'static str, Vec<Command>)> {
                 ToggleAssistants,
             ],
         ),
+        31 => ("closed-page", vec![ClosePage]),
+        32 => ("focus-address", vec![NextArea(true)]),
+        33 => ("focus-tabs", vec![NextArea(true)]),
+        34 => ("focus-page", vec![NextArea(false), NextArea(false)]),
         _ => return None,
     })
 }
 
-const COUNT: usize = 31;
+const COUNT: usize = 35;
 
 /// All views, or those listed in COEUR_BROWSER_SCENES.
 fn wanted(index: usize) -> bool {
     std::env::var("COEUR_BROWSER_SCENES").map_or(true, |list| {
         list.split(',').any(|item| item.parse() == Ok(index))
     })
+}
+
+/// Milliseconds for each view. Reading the accessibility tree takes longer than
+/// a picture.
+fn pace() -> i64 {
+    std::env::var("COEUR_BROWSER_SCENE_TIME")
+        .ok()
+        .and_then(|time| time.parse().ok())
+        .unwrap_or(900)
 }
 
 fn show(shell: &mut Shell, index: usize) {
@@ -186,5 +199,5 @@ fn show(shell: &mut Shell, index: usize) {
     shell.window.set_title(Some(&CefString::from(
         format!("Scene {index:02} {theme} {name}").as_str(),
     )));
-    schedule(index + 1, 900);
+    schedule(index + 1, pace());
 }

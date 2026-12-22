@@ -75,6 +75,8 @@ pub enum Command {
     KeepKeyboard,
     /// A control received the focus.
     Focused,
+    /// Moves the keyboard to the next part of the window, or to the previous one.
+    NextArea(bool),
     CloseToast(u64),
 
     Workspace(Id),

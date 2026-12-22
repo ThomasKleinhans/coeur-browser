@@ -739,6 +739,9 @@ impl Shell {
                         self.apply(Command::FindStep(true));
                         return;
                     }
+                    if last {
+                        controls::tell(&self.window, &controls::found_position(search));
+                    }
                 }
             }
             Event::Notice(text) => {

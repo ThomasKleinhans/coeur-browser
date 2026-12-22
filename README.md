@@ -102,6 +102,13 @@ The **⋯** button opens the menu, with zoom, find in page, print, favourites,
 history, downloads and settings. History, favourites and settings open in place
 of the page, which stays loaded behind them. Extensions are not supported.
 
+Coeur can be used from the keyboard. Tab and the arrows move inside a panel,
+Escape closes it, and F6 goes from the page to the address bar and the tabs.
+Shift+F10 opens the menu of a tab.
+**Settings > Shortcuts** lists the keys. Screen readers get the name of every
+button and are told what appears. See the
+[limits](docs/adr/0018-accessibility.md#limits).
+
 The dark theme is the default. The theme applies to Coeur only, sites keep their
 own colours. See the [design decision](docs/adr/0013-interface.md).
 
@@ -218,7 +225,7 @@ The Windows entry point uses CEF's matching sandbox-enabled bootstrap executable
 - Restored background tabs initially use only session metadata. A live background view keeps its Chromium state until closed or discarded. This release implements discard and reload. Multi-window support, extensions, and synchronization are not available.
 - Videos and calls that need H.264, HEVC or AAC, and protected streaming services, do not play. PDF files open in the browser. See the [details](docs/adr/0010-documents-and-media.md).
 - Chromium remembers the zoom chosen for each site in the profile. Erasing the history keeps it, erasing all browsing data removes it.
-- The [compatibility report](docs/compatibility.md) lists what was tested. Hardware acceleration across drivers, IME, accessibility, and mixed-DPI behavior need broader coverage.
+- The [compatibility report](docs/compatibility.md) lists what was tested. Hardware acceleration across drivers, IME, screen readers, and mixed-DPI behavior need broader coverage.
 
 ## Contributing and releases
 

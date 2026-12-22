@@ -360,6 +360,12 @@ impl Surface {
         }
     }
 
+    pub fn has_focus(&self) -> bool {
+        let mut stops = Vec::new();
+        self.stops(&mut stops);
+        stops.iter().any(|view| view.has_focus() != 0)
+    }
+
     /// Takes the keyboard from the page, without choosing a button.
     pub fn take_focus(&self) {
         let mut stops = Vec::new();

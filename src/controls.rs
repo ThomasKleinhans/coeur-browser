@@ -18,6 +18,7 @@ mod popups;
 mod scene;
 mod screens;
 mod scroll;
+mod speech;
 mod surface;
 mod tabs;
 mod text_mask;
@@ -32,6 +33,8 @@ pub(crate) use context::{KEYBOARD, watch as watch_input};
 pub(crate) use design::site;
 pub(crate) use icon::set_window_icon;
 pub(crate) use screens::{Open, Search, Status, Toast, Update, Usage};
+pub(crate) use screens::{choice, found_position};
+pub(crate) use speech::say as tell;
 pub(crate) use tabs::{TabItem, TabState};
 
 /// What a button does when pressed. Rows are reused, so it can change.
@@ -165,6 +168,7 @@ pub struct Controls {
     frame: Panel,
     outline: Rc<Cell<u32>>,
     sidebar: Panel,
+    top: Panel,
     navigation: [Navigation; 2],
     ruler: Ruler,
     /// Address, tiles and footer. Remade for another display scale.
@@ -508,6 +512,7 @@ impl Controls {
             frame,
             outline,
             sidebar,
+            top,
             navigation,
             ruler: Ruler::install()?,
             bars: RefCell::new(bars),
@@ -850,6 +855,48 @@ impl Controls {
         }
     }
 
+    /// Moves the keyboard around the parts of the window: the page, the small
+    /// panels above it, the address and the tabs. False when it is the turn of
+    /// the page.
+    pub fn next_area(&self, window: &Window, forward: bool) -> bool {
+        let popups = self.popups.borrow();
+        let sides: Vec<_> = popups.sides().collect();
+        let (address, tabs) = (sides.len() + 1, sides.len() + 2);
+        let count = tabs + usize::from(self.sidebar.is_visible() != 0);
+        // The page is the part 0.
+        let current = sides.iter().position(|side| side.has_focus()).map_or_else(
+            || {
+                window.focused_view().map_or(0, |view| {
+                    let bounds = view.bounds_in_screen();
+                    let inside = |panel: &Panel| {
+                        contains(&panel.bounds_in_screen(), bounds.x + 1, bounds.y + 1)
+                    };
+                    if self.sidebar.is_visible() != 0 && inside(&self.sidebar) {
+                        tabs
+                    } else if inside(&self.top) {
+                        address
+                    } else {
+                        0
+                    }
+                })
+            },
+            |index| index + 1,
+        );
+        let next = (current + if forward { 1 } else { count - 1 }) % count;
+        if next == 0 {
+            return false;
+        }
+        if let Some(side) = sides.get(next - 1) {
+            side.focus(None);
+        } else if next == address {
+            let edit = Command::Show(Popup::Address);
+            self.bars.borrow().surfaces[ADDRESS].focus(Some(&edit));
+        } else {
+            return self.tabs.focus();
+        }
+        true
+    }
+
     /// Opens the list of a setting under its button.
     pub fn choose(&self, window: &Window, session: &Session, choice: Choice) {
         let wanted = Command::Choose(choice);
@@ -1081,6 +1128,8 @@ const SHORTCUTS: &[Shortcut] = &[
     Shortcut::new(0x27, false, false, true, || Command::Forward),
     Shortcut::new(b'R' as i32, false, true, false, || Command::Reload),
     Shortcut::new(0x74, false, false, false, || Command::Reload),
+    Shortcut::new(0x75, false, false, false, || Command::NextArea(true)),
+    Shortcut::new(0x75, true, false, false, || Command::NextArea(false)),
 ];
 
 fn shortcut_for(wanted: &Command) -> Option<&'static Shortcut> {

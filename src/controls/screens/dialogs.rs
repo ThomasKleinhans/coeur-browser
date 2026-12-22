@@ -236,7 +236,7 @@ pub(in super::super) fn import(status: &Status, look: Look, measure: Measure) ->
 }
 
 /// Position among the matches, such as "1 of 3".
-fn matches(search: &Search) -> String {
+pub(crate) fn found_position(search: &Search) -> String {
     match (search.text.is_empty(), search.count) {
         (true, _) => String::new(),
         (_, 0) => "None".to_owned(),
@@ -262,7 +262,7 @@ pub(in super::super) fn find_bar(search: &Search, look: Look, measure: Measure) 
     );
     scene.aligned(
         area(192, 0, 58, H),
-        matches(search),
+        found_position(search),
         Font::Small,
         look.muted,
         Align::Right,
@@ -279,6 +279,9 @@ pub(in super::super) fn find_bar(search: &Search, look: Look, measure: Measure) 
         (322, Icon::Close, 14.0, "Close", Command::CloseFind),
     ] {
         scene.icon_button(area(x, 7, 32, 32), (icon, size), look.ink, name, command);
+    }
+    if let Some(Item::Press(_, press)) = scene.items.last_mut() {
+        press.name = "Close find in page".to_owned();
     }
     Sheet {
         w: W,
@@ -372,11 +375,11 @@ mod tests {
             assert_fits(&sheet.items, sheet.w, sheet.h);
         }
         let mut search = Search::default();
-        assert_eq!(matches(&search), "");
+        assert_eq!(found_position(&search), "");
         search.text = "tabs".into();
-        assert_eq!(matches(&search), "None");
+        assert_eq!(found_position(&search), "None");
         (search.active, search.count) = (1, 3);
-        assert_eq!(matches(&search), "1 of 3");
+        assert_eq!(found_position(&search), "1 of 3");
         let sheet = find_bar(&search, look, &measure);
         assert_fits(&sheet.items, sheet.w, sheet.h);
     }

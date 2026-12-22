@@ -284,6 +284,9 @@ impl Row {
             hint = format!("{hint}\n{states}");
         }
         label(&self.main, &tab.title, &name);
+        if let Some(close) = self.chrome.close.borrow().as_ref() {
+            label(close, "", &format!("Close {}", tab.title));
+        }
         self.main
             .set_tooltip_text(Some(&CefString::from(hint.as_str())));
         self.chrome.select(selected);
@@ -515,6 +518,19 @@ impl Tabs {
             .iter()
             .find(|row| contains(&row.panel.bounds_in_screen(), x, y))
             .and_then(|row| row.shown.borrow().as_ref().map(|(tab, _)| tab.id))
+    }
+
+    /// Focuses the selected tab, or else the first one in sight.
+    pub fn focus(&self) -> bool {
+        let rows = self.rows.borrow();
+        let active = rows.iter().find(|row| {
+            matches!(&*row.shown.borrow(), Some((tab, _)) if self.active.get() == Some(tab.id))
+        });
+        let Some(row) = active.or(rows.front()) else {
+            return false;
+        };
+        row.main.request_focus();
+        true
     }
 
     /// Where a menu for this tab opens when no pointer is involved.

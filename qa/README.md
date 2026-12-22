@@ -208,8 +208,20 @@ Build with `tab-smoke` as above, then:
 python qa/scenes.py $exe target/scenes
 ```
 
-Requires `pillow`. Captures the 31 views in both themes, with made-up data. Look
+Requires `pillow`. Captures the 35 views in both themes, with made-up data. Look
 at the pictures: the check only fails when a view is missing.
+
+## Accessibility
+
+```powershell
+python qa/accessibility-check.py --exe $exe
+```
+
+Build with `tab-smoke` as above. Reads the 35 views through UI Automation, as a
+screen reader does. Checks that every control has a name of its own, that what
+appears is announced, and that F6 moves the keyboard. `--show` prints every
+control. It takes about a minute and opens windows, and says nothing about the
+comfort of a real screen reader.
 
 ## Sandbox
 

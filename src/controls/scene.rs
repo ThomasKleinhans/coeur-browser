@@ -487,6 +487,7 @@ impl<'a> Scene<'a> {
     /// A pressable line. Its texts share the width left by the actions.
     pub fn line(&mut self, place: Area, line: Line, command: Command) {
         let Area { x, y, w, h } = place;
+        let subject = line.title.clone();
         let mut right = x + w - if line.actions.is_empty() { 10 } else { 4 };
         let mut actions = Vec::new();
         for action in line.actions.into_iter().rev() {
@@ -554,7 +555,7 @@ impl<'a> Scene<'a> {
         } else {
             String::new()
         };
-        self.press(place, line.radius, name, command);
+        self.press(place, line.radius, name.as_str(), command);
         if let Some(Item::Press(_, press)) = self.items.last_mut() {
             press.tip = tip;
             if line.hot {
@@ -579,6 +580,10 @@ impl<'a> Scene<'a> {
                     name,
                     command,
                 ),
+            }
+            // Every line has the same buttons: say which line this one is for.
+            if let Some(Item::Press(_, press)) = self.items.last_mut() {
+                press.name = format!("{}, {subject}", press.name);
             }
         }
     }

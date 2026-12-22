@@ -304,9 +304,14 @@ fn download(scene: &mut Scene, item: &Download, y: i32, right: i32) {
         _ => None,
     };
     let text = right - 18 - if action.is_some() { 40 } else { 0 };
-    let name = crate::core::clean_label(&item.name, 120);
+    let file = crate::core::clean_label(&item.name, 120);
     let top = y + if active { 5 } else { 10 };
-    scene.text(area(18, top, text, 20), name, Font::Medium, look.ink);
+    scene.text(
+        area(18, top, text, 20),
+        file.as_str(),
+        Font::Medium,
+        look.ink,
+    );
     if active {
         let done = item.percent().unwrap_or(0) as f32 / 100.0 * text as f32;
         let mut bars = vec![((0.0, 0.0), (text as f32, 4.0), 2.0, look.line)];
@@ -326,6 +331,9 @@ fn download(scene: &mut Scene, item: &Download, y: i32, right: i32) {
             name,
             command,
         );
+        if let Some(Item::Press(_, press)) = scene.items.last_mut() {
+            press.name = format!("{name}, {file}");
+        }
     }
 }
 

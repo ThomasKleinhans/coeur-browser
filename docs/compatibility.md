@@ -42,4 +42,4 @@ Opened once with version 0.0.7, without an account, and looked at. Version 0.1.0
 - Any site that needs an account, such as Google Docs, Figma or online banking.
 - Video calls with a real camera and microphone.
 - Other PCs, graphics drivers, high contrast, input methods for other languages, and moving the window between displays of different scales.
-- Screen readers.
+- Listening to a screen reader. `qa/accessibility-check.py` reads what Windows gives them, but nobody has used Coeur with Narrator, NVDA or JAWS yet.

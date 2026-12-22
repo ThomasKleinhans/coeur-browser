@@ -70,6 +70,8 @@ pub(super) struct Popups {
     permission: Option<Layer>,
     find: Option<Layer>,
     toast: Option<Layer>,
+    /// Last message read to a screen reader.
+    told: u64,
 }
 
 fn fits(value: i32, size: i32, limit: i32) -> i32 {
@@ -83,6 +85,14 @@ impl Popups {
 
     pub fn surface(&self) -> Option<&Surface> {
         self.main.as_ref().map(|(_, layer)| &layer.surface)
+    }
+
+    /// The small panels that leave the rest of the window in use.
+    pub fn sides(&self) -> impl Iterator<Item = &Surface> {
+        [&self.permission, &self.find, &self.toast]
+            .into_iter()
+            .flatten()
+            .map(|layer| &layer.surface)
     }
 
     pub fn update(
@@ -115,12 +125,19 @@ impl Popups {
                 let (sheet, place) = with_ruler(ruler, |measure| {
                     content(popup, status, colors, measure, anchors)
                 });
+                let words = opened.then(|| speech::words(&sheet)).flatten();
                 layer.show(&look, sheet, place);
+                if let Some(words) = words {
+                    // The rest of the menu is made of buttons.
+                    let menu = popup == Popup::Menu;
+                    speech::say(window, if menu { "Menu" } else { &words });
+                }
                 if opened {
                     layer.surface.take_focus();
                 }
             }
         }
+        let asked = self.permission.is_some();
         let quiet = wanted.is_none() && status.open.page.is_none();
         side(
             &mut self.permission,
@@ -129,6 +146,9 @@ impl Popups {
             scale,
             (quiet && status.request.is_some()).then(|| {
                 let sheet = with_ruler(ruler, |measure| permission(status, look, measure));
+                if !asked && let Some(words) = speech::words(&sheet) {
+                    speech::say(window, &words);
+                }
                 let place = below(anchors, &sheet);
                 (sheet, place)
             }),
@@ -145,6 +165,12 @@ impl Popups {
                 (sheet, place)
             }),
         );
+        if let Some(message) = &status.open.toast
+            && self.told != message.id
+        {
+            self.told = message.id;
+            speech::say(window, &message.text);
+        }
         side(
             &mut self.toast,
             window,

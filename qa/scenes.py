@@ -127,7 +127,7 @@ def main():
         server.shutdown()
         shutil.rmtree(profile, ignore_errors=True)
     print(f"{len(done)} views captured, exit code {code}")
-    raise SystemExit(0 if len(done) == 62 and code == 0 else 1)
+    raise SystemExit(0 if len(done) == 70 and code == 0 else 1)
 
 
 if __name__ == "__main__":

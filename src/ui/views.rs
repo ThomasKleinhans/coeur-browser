@@ -18,6 +18,7 @@ fn keeps_panel(command: &Command) -> bool {
         Typed(..)
             | Enter(..)
             | Key(_)
+            | NextArea(_)
             | Choose(_)
             | Chosen(..)
             | Tint(_)
@@ -249,6 +250,13 @@ impl Shell {
             Typed(field, text) => self.typed(field, text),
             Enter(field, shift) => self.enter(field, shift),
             Key(key) => self.key(key),
+            // An open panel keeps the keyboard.
+            NextArea(_) if self.open.popup.is_some() => {}
+            NextArea(forward) => {
+                if !self.controls.next_area(&self.window, forward) {
+                    self.focus_page();
+                }
+            }
             Choose(choice) => self.controls.choose(&self.window, &self.session, choice),
             Chosen(choice, index) => self.chosen(choice, index),
             Context(x, y) => self.context(x, y),
@@ -689,6 +697,10 @@ impl Shell {
                         (Some(index), Key::Down) => (index + 1) % count,
                         (Some(index), _) => index.min(count) - 1,
                     });
+                    // The field keeps the focus, so nothing else says it.
+                    if let Some(name) = controls::choice(&self.session, &self.open) {
+                        controls::tell(&self.window, &name);
+                    }
                 }
             }
             Key::Up => self.controls.step_focus(-1),
