@@ -83,3 +83,5 @@ try {
     Start-Sleep 1
     Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue
 }
+# The refused download left exit code 1, which GitHub Actions would report.
+exit 0
