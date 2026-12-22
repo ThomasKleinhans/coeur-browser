@@ -1,0 +1,214 @@
+//! Ad and tracker blocking on network requests. Page content is never read or
+//! changed. The rules ship with the browser, so nothing is fetched for them.
+use super::*;
+use adblock::{
+    Engine,
+    lists::{FilterSet, ParseOptions, RuleTypes},
+    request::Request as Check,
+};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::{OnceLock, RwLock},
+};
+
+const LISTS: [&str; 2] = [
+    include_str!("../../assets/filters/easylist.txt"),
+    include_str!("../../assets/filters/easyprivacy.txt"),
+];
+
+static RULES: OnceLock<Engine> = OnceLock::new();
+/// Written on the CEF UI thread, read on the IO thread. Locks are held for a
+/// lookup only and never while calling CEF.
+static STATE: RwLock<Option<State>> = RwLock::new(None);
+
+#[derive(Default)]
+struct State {
+    off: bool,
+    allowed: HashSet<String>,
+    pages: HashMap<Id, Page>,
+}
+
+struct Page {
+    url: String,
+    allowed: bool,
+    blocked: u32,
+}
+
+fn rules(lists: &[&str]) -> Engine {
+    let options = ParseOptions {
+        rule_types: RuleTypes::NetworkOnly,
+        ..Default::default()
+    };
+    let mut set = FilterSet::new(false);
+    for list in lists {
+        set.add_filter_list(list, options);
+    }
+    Engine::from_filter_set(set, true)
+}
+
+/// Parses the lists away from the UI. Requests pass until it is done, which
+/// takes about a tenth of a second while CEF itself starts.
+pub fn load_rules() {
+    std::thread::spawn(|| {
+        RULES.get_or_init(|| rules(&LISTS));
+    });
+}
+
+fn with_state<T>(change: impl FnOnce(&mut State) -> T) -> T {
+    // A panic elsewhere must not switch blocking off for good.
+    let mut state = STATE.write().unwrap_or_else(|e| e.into_inner());
+    change(state.get_or_insert_default())
+}
+
+pub fn set_blocking(off: bool, allowed: &[String]) {
+    with_state(|state| {
+        state.off = off;
+        state.allowed = allowed.iter().cloned().collect();
+        for page in state.pages.values_mut() {
+            page.allowed = is_allowed(&state.allowed, &page.url);
+        }
+    });
+}
+
+pub fn blocked_count(id: Id) -> u32 {
+    let state = STATE.read().unwrap_or_else(|e| e.into_inner());
+    let page = state.as_ref().and_then(|s| s.pages.get(&id));
+    page.map_or(0, |page| page.blocked)
+}
+
+fn is_allowed(allowed: &HashSet<String>, url: &str) -> bool {
+    crate::core::origin(url).is_some_and(|origin| allowed.contains(&origin))
+}
+
+/// The page a tab is moving to. Its requests are judged against this address.
+pub(super) fn page_changed(id: Id, url: String) {
+    with_state(|state| {
+        let page = Page {
+            allowed: is_allowed(&state.allowed, &url),
+            blocked: 0,
+            url,
+        };
+        state.pages.insert(id, page);
+    });
+}
+
+/// Corrects the address after a navigation that did not replace the page, such
+/// as a download.
+pub(super) fn page_settled(id: Id, url: String) {
+    with_state(|state| {
+        let allowed = is_allowed(&state.allowed, &url);
+        if let Some(page) = state.pages.get_mut(&id) {
+            page.allowed = allowed;
+            page.url = url;
+        }
+    });
+}
+
+pub(super) fn page_closed(id: Id) {
+    with_state(|state| state.pages.remove(&id));
+}
+
+/// Names used by the filter syntax. None is never blocked.
+fn kind(resource: ResourceType) -> Option<&'static str> {
+    Some(match resource {
+        ResourceType::SUB_FRAME | ResourceType::NAVIGATION_PRELOAD_SUB_FRAME => "sub_frame",
+        ResourceType::STYLESHEET => "stylesheet",
+        ResourceType::SCRIPT | ResourceType::WORKER | ResourceType::SHARED_WORKER => "script",
+        ResourceType::IMAGE => "image",
+        ResourceType::FONT_RESOURCE => "font",
+        ResourceType::OBJECT | ResourceType::PLUGIN_RESOURCE => "object",
+        ResourceType::MEDIA => "media",
+        ResourceType::XHR => "xhr",
+        ResourceType::PING | ResourceType::CSP_REPORT => "ping",
+        ResourceType::SUB_RESOURCE | ResourceType::PREFETCH => "other",
+        _ => return None,
+    })
+}
+
+fn unwanted(rules: &Engine, url: &str, page: &str, kind: &str) -> bool {
+    Check::new(url, page, kind).is_ok_and(|check| {
+        let result = rules.check_network_request(&check);
+        result.matched && (result.important || result.exception.is_none())
+    })
+}
+
+wrap_resource_request_handler! {
+    pub struct Filter { id: Id }
+    impl ResourceRequestHandler {
+        // CEF IO thread.
+        fn on_before_resource_load(
+            &self, _browser: Option<&mut Browser>, _frame: Option<&mut Frame>,
+            request: Option<&mut Request>, _callback: Option<&mut Callback>,
+        ) -> ReturnValue {
+            let (Some(rules), Some(request)) = (RULES.get(), request) else {
+                return ReturnValue::CONTINUE;
+            };
+            let Some(kind) = kind(request.resource_type()) else { return ReturnValue::CONTINUE };
+            let page = {
+                let state = STATE.read().unwrap_or_else(|e| e.into_inner());
+                state.as_ref().filter(|s| !s.off).and_then(|s| s.pages.get(&self.id))
+                    .filter(|page| !page.allowed).map(|page| page.url.clone())
+            };
+            let Some(page) = page else { return ReturnValue::CONTINUE };
+            if !unwanted(rules, &CefString::from(&request.url()).to_string(), &page, kind) {
+                return ReturnValue::CONTINUE;
+            }
+            with_state(|state| {
+                if let Some(page) = state.pages.get_mut(&self.id) {
+                    page.blocked = page.blocked.saturating_add(1);
+                }
+            });
+            ReturnValue::CANCEL
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bundled_lists_block_trackers_and_spare_ordinary_files() {
+        let rules = rules(&LISTS);
+        let page = "https://news.example/story";
+        for url in [
+            "https://securepubads.g.doubleclick.net/tag/js/gpt.js",
+            "https://www.google-analytics.com/analytics.js",
+        ] {
+            assert!(unwanted(&rules, url, page, "script"), "{url}");
+        }
+        for (url, kind) in [
+            ("https://news.example/app.js", "script"),
+            ("https://news.example/logo.png", "image"),
+            (
+                "https://cdn.jsdelivr.net/npm/vue@3/dist/vue.global.js",
+                "script",
+            ),
+            ("not a url", "script"),
+        ] {
+            assert!(!unwanted(&rules, url, page, kind), "{url}");
+        }
+    }
+
+    #[test]
+    fn exceptions_win_over_blocking_rules() {
+        let rules =
+            rules(&["||ads.example^\n@@||ads.example/player.js$script,domain=video.example"]);
+        let url = "https://ads.example/player.js";
+        assert!(unwanted(&rules, url, "https://news.example/", "script"));
+        assert!(!unwanted(&rules, url, "https://video.example/", "script"));
+    }
+
+    #[test]
+    fn allowed_sites_match_the_whole_origin() {
+        let allowed = HashSet::from(["https://news.example".to_owned()]);
+        assert!(is_allowed(&allowed, "https://news.example/a?b"));
+        for url in [
+            "http://news.example/",
+            "https://news.example.evil.test/",
+            "about:blank",
+        ] {
+            assert!(!is_allowed(&allowed, url), "{url}");
+        }
+    }
+}

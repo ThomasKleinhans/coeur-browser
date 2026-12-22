@@ -62,6 +62,8 @@ pub enum Command {
     ResetSite,
     EraseHistory,
     EraseData,
+    AllowAds,
+    ToggleBlocking,
     MinimizeWindow,
     MaximizeWindow,
     CloseWindow,
@@ -115,6 +117,11 @@ pub struct Session {
     pub history: Vec<PageRecord>,
     #[serde(default)]
     pub permissions: Vec<SiteRule>,
+    /// Origins where ads and trackers are not blocked.
+    #[serde(default)]
+    pub ads_allowed: Vec<String>,
+    #[serde(default)]
+    pub blocking_off: bool,
     #[serde(default)]
     pub compact: bool,
     next_id: Id,
@@ -138,6 +145,8 @@ impl Session {
             favorites: Vec::new(),
             history: Vec::new(),
             permissions: Vec::new(),
+            ads_allowed: Vec::new(),
+            blocking_off: false,
             compact: false,
             next_id: 1,
             closed: VecDeque::new(),

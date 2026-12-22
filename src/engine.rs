@@ -6,8 +6,11 @@ use crate::{
 };
 use cef::*;
 
+mod blocking;
 mod downloads;
 mod permissions;
+use blocking::Filter;
+pub use blocking::{blocked_count, load_rules, set_blocking};
 use downloads::Transfers;
 pub use downloads::cancel_download;
 use permissions::Permissions;
@@ -147,6 +150,7 @@ wrap_life_span_handler! {
 
         fn on_before_close(&self, _browser: Option<&mut Browser>) {
             downloads::browser_closed(self.id);
+            blocking::page_closed(self.id);
             event(self.id, Event::Closed);
         }
     }
@@ -155,6 +159,15 @@ wrap_life_span_handler! {
 wrap_request_handler! {
     struct Navigation { id: Id }
     impl RequestHandler {
+        // CEF IO thread. Downloads and page addresses are the user's choice.
+        fn resource_request_handler(
+            &self, _browser: Option<&mut Browser>, _frame: Option<&mut Frame>,
+            _request: Option<&mut Request>, _navigation: i32, download: i32,
+            _initiator: Option<&CefString>, _disable: Option<&mut i32>,
+        ) -> Option<ResourceRequestHandler> {
+            (download == 0).then(|| Filter::new(self.id))
+        }
+
         fn on_before_browse(
             &self, _browser: Option<&mut Browser>, frame: Option<&mut Frame>,
             request: Option<&mut Request>, _gesture: i32, _redirect: i32,
@@ -162,9 +175,12 @@ wrap_request_handler! {
             if request.as_ref().is_none_or(|r| CefString::from(&r.method()).to_string() != "GET") {
                 event(self.id, Event::Interaction);
             }
-            if frame.is_some_and(|f| f.is_main() == 0)
-                || request.is_some_and(|r| safe_url(&CefString::from(&r.url()).to_string()))
-            {
+            if frame.is_some_and(|f| f.is_main() == 0) {
+                return 0;
+            }
+            let url = request.map(|r| CefString::from(&r.url()).to_string()).unwrap_or_default();
+            if safe_url(&url) {
+                blocking::page_changed(self.id, url);
                 return 0;
             }
             event(self.id, Event::Error("Navigation blocked".into()));
@@ -232,8 +248,11 @@ wrap_load_handler! {
         }
 
         fn on_loading_state_change(
-            &self, _browser: Option<&mut Browser>, loading: i32, back: i32, forward: i32,
+            &self, browser: Option<&mut Browser>, loading: i32, back: i32, forward: i32,
         ) {
+            if loading == 0 && let Some(frame) = browser.and_then(|b| b.main_frame()) {
+                blocking::page_settled(self.id, CefString::from(&frame.url()).to_string());
+            }
             event(self.id, Event::Loading(loading != 0, back != 0, forward != 0));
         }
 

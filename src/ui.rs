@@ -1,6 +1,8 @@
 #[cfg(feature = "resource-bench")]
 mod bench;
 #[cfg(feature = "tab-smoke")]
+mod blocking_check;
+#[cfg(feature = "tab-smoke")]
 mod downloads_check;
 mod privacy;
 #[cfg(feature = "tab-smoke")]
@@ -346,6 +348,7 @@ impl Shell {
                     .and_then(|p| p.request.as_ref())
                     .map(|r| r.question.as_str()),
                 confirm_erase: self.confirm_erase,
+                blocked: engine::blocked_count(tab.id),
             },
             &self.session,
         );
@@ -610,6 +613,16 @@ impl Shell {
             }
             Permission(answer) => self.answer_permission(answer),
             ResetSite => self.reset_site(),
+            AllowAds | ToggleBlocking => {
+                if matches!(cmd, ToggleBlocking) {
+                    self.session.blocking_off = !self.session.blocking_off;
+                } else if !self.session.toggle_ads(&self.session.active().url.clone()) {
+                    return;
+                }
+                engine::set_blocking(self.session.blocking_off, &self.session.ads_allowed);
+                self.apply(Reload);
+                self.paint();
+            }
             EraseHistory => self.erase_history(),
             EraseData => self.erase_data(confirm_erase),
             ClearDownloads => {
@@ -910,6 +923,7 @@ pub fn open(session: Session, start: &str) -> bool {
         return false;
     };
     window.set_title(Some(&CefString::from("Coeur Browser")));
+    engine::set_blocking(session.blocking_off, &session.ads_allowed);
     controls.apply_theme(&window, session.theme, session.current_workspace(), false);
     let shell = Shell {
         resources: Manager::new(),
@@ -942,6 +956,7 @@ pub fn open(session: Session, start: &str) -> bool {
         wake_check::start();
         downloads_check::start();
         privacy_check::start();
+        blocking_check::start();
     }
     #[cfg(feature = "resource-bench")]
     if crate::is_fixture_url(start) {

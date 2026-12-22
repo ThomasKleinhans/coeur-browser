@@ -38,6 +38,7 @@ pub struct PageState<'a> {
     pub forward: bool,
     pub question: Option<&'a str>,
     pub confirm_erase: bool,
+    pub blocked: u32,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -81,6 +82,8 @@ enum Action {
     ResetSite,
     EraseHistory,
     EraseData,
+    AllowAds,
+    ToggleBlocking,
 }
 
 impl Action {
@@ -125,6 +128,8 @@ impl Action {
             Self::ResetSite => Command::ResetSite,
             Self::EraseHistory => Command::EraseHistory,
             Self::EraseData => Command::EraseData,
+            Self::AllowAds => Command::AllowAds,
+            Self::ToggleBlocking => Command::ToggleBlocking,
         });
     }
 }
@@ -1012,6 +1017,11 @@ impl Controls {
         if self.settings.is_visible() != 0 {
             self.privacy
                 .update(&session.site_summary(&tab.url), page.confirm_erase);
+            self.privacy.update_ads(
+                page.blocked,
+                session.ads_allowed_on(&tab.url),
+                session.blocking_off,
+            );
         }
         self.status.set_visible(i32::from(!page.status.is_empty()));
         if CefString::from(&self.status.text()).to_string() != page.status {

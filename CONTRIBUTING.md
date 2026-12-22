@@ -47,7 +47,7 @@ If CI fails, read the failed step, fix the cause on the same branch and push aga
 
 Merging a pull request does not publish a version. The maintainer decides when to release:
 
-1. On a branch, set `version` in `Cargo.toml`, run `cargo check` to update `Cargo.lock`, and rename `## Unreleased` to `## <version>` in `CHANGELOG.md`. Merge it through a pull request.
+1. On a branch, refresh the filter lists with `python tools/update-filters.py`, set `version` in `Cargo.toml`, run `cargo check` to update `Cargo.lock`, and rename `## Unreleased` to `## <version>` in `CHANGELOG.md`. Merge it through a pull request.
 2. Wait for CI to pass on `main`, then push the matching tag:
 
    ```powershell

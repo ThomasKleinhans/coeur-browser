@@ -55,6 +55,10 @@ pub(super) struct PrivacySettings {
     erase: LabelButton,
     buttons: Vec<LabelButton>,
     confirming: Cell<Option<bool>>,
+    ads: LabelButton,
+    allow_ads: LabelButton,
+    blocking: LabelButton,
+    ads_shown: Cell<Option<(u32, bool, bool)>>,
 }
 
 impl PrivacySettings {
@@ -62,6 +66,12 @@ impl PrivacySettings {
         let (panel, _) = group(false, 0)?;
         let site = readout("Site permissions")?;
         add_button(&panel, &site);
+        let ads = readout("Ads and trackers")?;
+        let allow_ads = button("", ButtonAction::Fixed(Action::AllowAds))?;
+        let blocking = button("", ButtonAction::Fixed(Action::ToggleBlocking))?;
+        let (ads_row, _) = group(true, 0)?;
+        add_button(&ads_row, &allow_ads);
+        add_button(&ads_row, &blocking);
         let (row, _) = group(true, 0)?;
         let reset = button(
             "Reset site permissions",
@@ -73,20 +83,55 @@ impl PrivacySettings {
             add_button(&row, button);
         }
         add_panel(&panel, &row);
+        add_button(&panel, &ads);
+        add_panel(&panel, &ads_row);
         Some(Self {
             panel,
             site,
             erase: erase.clone(),
-            buttons: vec![reset, history, erase],
+            buttons: vec![reset, history, erase, allow_ads.clone(), blocking.clone()],
             confirming: Cell::new(None),
+            ads,
+            allow_ads,
+            blocking,
+            ads_shown: Cell::new(None),
         })
     }
 
     pub fn theme(&self, colors: &Palette) {
-        self.site.set_text_color(ButtonState::DISABLED, colors.text);
+        for text in [&self.site, &self.ads] {
+            text.set_text_color(ButtonState::DISABLED, colors.text);
+        }
         for button in &self.buttons {
             colors.button(button);
         }
+    }
+
+    pub fn update_ads(&self, blocked: u32, allowed: bool, off: bool) {
+        let shown = Some((blocked, allowed, off));
+        if self.ads_shown.replace(shown) == shown {
+            return;
+        }
+        let text = match (off, allowed, blocked) {
+            (true, ..) => "Ad and tracker blocking is off".to_owned(),
+            (_, true, _) => "Ads and trackers are allowed on this site".to_owned(),
+            (.., 1) => "1 ad or tracker request blocked on this page".to_owned(),
+            (.., n) => format!("{n} ad and tracker requests blocked on this page"),
+        };
+        label(&self.ads, &text, &text);
+        let site = if allowed {
+            "Block ads on this site"
+        } else {
+            "Allow ads on this site"
+        };
+        label(&self.allow_ads, site, site);
+        self.allow_ads.set_enabled(i32::from(!off));
+        let all = if off {
+            "Turn ad blocking on"
+        } else {
+            "Turn ad blocking off"
+        };
+        label(&self.blocking, all, all);
     }
 
     pub fn update(&self, site: &str, confirming: bool) {

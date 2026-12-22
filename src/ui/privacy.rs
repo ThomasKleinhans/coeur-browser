@@ -96,6 +96,8 @@ impl Shell {
             engine::forget_site(&rule.origin);
         }
         self.session.erase_history();
+        self.session.ads_allowed.clear();
+        engine::set_blocking(self.session.blocking_off, &[]);
         self.downloads.clear_finished();
         engine::erase_network_data();
         let marked = crate::profile_path()

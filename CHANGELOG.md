@@ -7,6 +7,7 @@
 - Added downloads. Windows asks where to save each file, and the downloads list (Ctrl+J) shows progress, errors, cancel and show in folder. Closing a tab or the window during a download asks for confirmation.
 - Sites can ask for the camera, microphone, location, notifications or clipboard. The answer is remembered per site and can be reset in the settings.
 - Added **Erase history** and **Erase browsing data** to the settings.
+- Requests to known ad and tracker addresses are blocked, with EasyList and EasyPrivacy. The settings show the count, allow ads on a site or turn blocking off.
 
 ## 0.0.5
 

@@ -63,6 +63,7 @@ fn run(args: MainArgs, sandbox: *mut u8) -> i32 {
         return 1;
     };
     storage::erase_pending(&profile);
+    engine::load_rules();
     let settings = Settings {
         no_sandbox: 0,
         command_line_args_disabled: 1,

@@ -111,6 +111,15 @@ permissions, cookies and the cache. Quit the browser afterwards to remove the
 remaining site data. Open tabs, favourites, workspaces and downloaded files
 stay. See the [decision and its limits](docs/adr/0008-site-permissions-and-erasure.md).
 
+### Ad and tracker blocking
+
+Requests that match EasyList or EasyPrivacy are blocked. The settings show how
+many were blocked on the page. **Allow ads on this site** helps when a site no
+longer works, and **Turn ad blocking off** applies everywhere. Both reload the
+page. Ads served by the site itself, and the empty spaces left by blocked ones,
+can remain. The lists come with each version and are never downloaded by the
+browser. See the [decision and its limits](docs/adr/0009-content-blocking.md).
+
 ### Downloads
 
 Windows asks for a name and a folder before each file is saved. The arrow at the
@@ -173,4 +182,4 @@ Copyright (C) 2026 Coeur Browser
 
 Coeur Browser is free software: you can redistribute it and/or modify it under the terms of the [GNU General Public License, version 3](LICENSE), as published by the Free Software Foundation. It is distributed without any warranty.
 
-CEF, Chromium and the Rust dependencies keep their own licenses. The build places the CEF license and the Chromium credits next to the executable.
+CEF, Chromium and the Rust dependencies keep their own licenses. The filter lists in `assets/filters` come from [EasyList](https://easylist.to/) and are used under GPL-3.0-or-later. The build places the CEF license and the Chromium credits next to the executable.

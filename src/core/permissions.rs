@@ -126,8 +126,31 @@ impl Session {
         self.closed.clear();
     }
 
+    /// Returns false when the page has no site of its own.
+    pub fn toggle_ads(&mut self, url: &str) -> bool {
+        let Some(origin) = origin(url) else {
+            return false;
+        };
+        if self.ads_allowed.contains(&origin) {
+            self.ads_allowed.retain(|site| *site != origin);
+        } else {
+            self.ads_allowed.insert(0, origin);
+            self.ads_allowed.truncate(MAX_RULES);
+        }
+        true
+    }
+
+    pub fn ads_allowed_on(&self, url: &str) -> bool {
+        origin(url).is_some_and(|origin| self.ads_allowed.contains(&origin))
+    }
+
     pub(super) fn valid_permissions(&self) -> bool {
         self.permissions.len() <= MAX_RULES
+            && self.ads_allowed.len() <= MAX_RULES
+            && self
+                .ads_allowed
+                .iter()
+                .all(|site| origin(site).as_ref() == Some(site))
             && self
                 .permissions
                 .iter()
@@ -173,6 +196,18 @@ mod tests {
             permission_question("http://localhost:80", &[Location]),
             "http://localhost:80 wants to use your location"
         );
+    }
+
+    #[test]
+    fn ads_are_allowed_one_site_at_a_time() {
+        let mut session = Session::fresh("https://example.com/");
+        assert!(session.toggle_ads("https://example.com/a"));
+        assert!(session.ads_allowed_on("https://example.com/b"));
+        assert!(!session.ads_allowed_on("https://www.example.com/"));
+        assert!(session.valid());
+        assert!(session.toggle_ads("https://example.com/"));
+        assert!(session.ads_allowed.is_empty());
+        assert!(!session.toggle_ads("about:blank"));
     }
 
     #[test]

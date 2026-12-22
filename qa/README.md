@@ -77,6 +77,16 @@ python qa/privacy-check.py --exe $exe
 Keep the window visible: Chromium holds back questions from a hidden page. Run
 one check at a time. No camera, microphone or clipboard is used.
 
+## Ad and tracker blocking
+
+Build with `tab-smoke` as above, then:
+
+```powershell
+python qa/blocking-check.py --exe $exe
+```
+
+Covers blocking on, off and for one site, a redirect, a frame and a restart.
+
 ## Sandbox
 
 ```powershell
