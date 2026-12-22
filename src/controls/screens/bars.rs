@@ -1,6 +1,6 @@
 //! Fixed parts of the shell: address, favourite tiles and sidebar footer.
 use super::*;
-use crate::core::{MAX_TILES, MAX_WORKSPACES};
+use crate::core::MAX_WORKSPACES;
 
 fn page_name(page: Page) -> &'static str {
     match page {
@@ -104,7 +104,7 @@ pub(in super::super) fn address_bar(
     }
 }
 
-/// Favourites kept in the sidebar. A free place offers to add the page.
+/// Favourites kept in the sidebar.
 pub(in super::super) fn tiles(session: &Session, colors: &Palette, measure: Measure) -> Sheet {
     const H: i32 = 52;
     let mut scene = Scene::new(colors.shell(), measure);
@@ -153,19 +153,6 @@ pub(in super::super) fn tiles(session: &Session, colors: &Palette, measure: Meas
             Command::OpenFavorite(page.url.clone()),
         );
         x += place.w + 8;
-        count += 1;
-    }
-    if count < MAX_TILES && crate::core::safe_url(current) && !session.favorite(current) {
-        let place = area(x, 0, tile_width(count), H);
-        scene.art(place, Art::Icon(Icon::Star, 21.0, colors.muted));
-        let name = "Add this page to favourites";
-        press(
-            &mut scene,
-            place,
-            name.to_owned(),
-            name.to_owned(),
-            Command::Active(TabAct::Favourite),
-        );
         count += 1;
     }
     Sheet {

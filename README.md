@@ -82,8 +82,8 @@ favourites, put it to sleep or keep it awake.
 
 The address bar shows the site and the page title. Click it or press Ctrl+L to
 edit the full address, with suggestions below. The icon at its left opens the
-site panel: connection, permissions and blocked requests. The star adds the page
-to the favourites.
+site panel: connection, permissions and blocked requests. The star at its right
+adds the page to the favourites.
 
 The **⋯** button opens the menu, with zoom, find in page, print, favourites,
 history, downloads and settings. History, favourites and settings open in place

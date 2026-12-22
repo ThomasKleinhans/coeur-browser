@@ -359,7 +359,7 @@ pub(super) fn discs(side: (i32, i32), discs: &[(f32, u32)]) -> Option<Image> {
     })
 }
 
-pub(super) const LOGO: (i32, i32) = (163, 36);
+pub(super) const LOGO: (i32, i32) = (170, 36);
 
 /// Made by `tools/render-logo.py`.
 pub(super) fn logo(dark: bool) -> Option<Image> {

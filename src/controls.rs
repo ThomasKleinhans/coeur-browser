@@ -103,7 +103,11 @@ impl Navigation {
         let back = control("Back (Alt+Left)", sends(Command::Back))?;
         let forward = control("Forward (Alt+Right)", sends(Command::Forward))?;
         let load = control("Reload (Ctrl+R)", reload.clone())?;
-        add_button(&panel, &toggle);
+        // Same places in both, so that the buttons stay under the pointer when
+        // the sidebar opens or closes.
+        for button in [&toggle, &back, &forward, &load] {
+            add_button(&panel, button);
+        }
         let drag_space = if compact {
             None
         } else {
@@ -111,9 +115,6 @@ impl Navigation {
             add_flex(&panel, &layout, &space);
             Some(space)
         };
-        for button in [&back, &forward, &load] {
-            add_button(&panel, button);
-        }
         Some(Self {
             panel,
             drag_space,
@@ -438,7 +439,7 @@ impl Controls {
         let sidebar_layout = stack_layout(
             &sidebar,
             false,
-            edges(6, 2, 10, 10),
+            edges(0, 2, 10, 10),
             14,
             AxisAlignment::STRETCH,
         )?;
@@ -471,12 +472,12 @@ impl Controls {
         let (top, top_layout) = stack(true, edges(0, 0, 0, 10), 0, AxisAlignment::CENTER)?;
         add_panel(&top, &navigation[1].panel);
         add_panel(&top, &bars.slots[ADDRESS]);
+        let (star, _) = stack(true, edges(0, 0, 0, 4), 0, AxisAlignment::CENTER)?;
+        add_button(&star, &favorite);
+        add_panel(&top, &star);
         let drag_space = sized(Rc::new(Cell::new(0)), BAR_HEIGHT)?;
         add_flex(&top, &top_layout, &drag_space);
-        let (actions, _) = stack(true, edges(0, 0, 0, 0), 2, AxisAlignment::CENTER)?;
-        add_button(&actions, &favorite);
-        add_button(&actions, &menu_button);
-        add_panel(&top, &actions);
+        add_button(&top, &menu_button);
         add_button(&top, &divider);
         for caption in &captions {
             add_button(&top, caption);

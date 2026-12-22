@@ -5,6 +5,8 @@
 - Unused tabs now go to sleep by themselves, which is on by default. Coeur first checks that a reload loses nothing: typed text, playing media, calls, downloads, unsaved work and sites that may notify you keep a tab awake. **Settings > Sleep and memory** has a switch and the limits, and **Keep awake** protects one tab. This replaces **Can sleep by itself**.
 - A tab whose reload gets no answer when it wakes is loaded again after three seconds.
 - Import favourites from Chrome, Edge, Brave, Vivaldi, Chromium, Opera, Firefox, Zen, LibreWolf and Waterfox, with their folders. The favourites page groups them by folder.
+- The star that adds a page to the favourites is next to the address bar only, no longer among the tiles of the sidebar.
+- The sidebar, back, forward and reload buttons stay in place, in line with the address bar, when the sidebar opens or closes.
 - Coeur has a logo. The program, its window and the taskbar show its icon, and Windows shows its own name and version instead of those of CEF.
 
 ## 0.0.7

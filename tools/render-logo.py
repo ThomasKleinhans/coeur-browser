@@ -9,7 +9,7 @@ from PIL import Image
 
 brand = Path(__file__).resolve().parents[1] / "assets/brand"
 # Size in the window, and the part of the drawing without its margins.
-width, height, crop = 163, 36, "30 74 1667 368"
+width, height, crop = 170, 36, "2 76 1700 360"
 
 with tempfile.TemporaryDirectory(prefix="coeur-browser-logo-") as directory:
     work = Path(directory)
