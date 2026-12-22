@@ -48,7 +48,16 @@ $start.EnvironmentVariables['COEUR_BROWSER_PROFILE'] = $profileDir
 $start.EnvironmentVariables['COEUR_BROWSER_URL'] = 'http://127.0.0.1:1/'
 $browser = [Diagnostics.Process]::Start($start)
 try {
-    Start-Sleep -Seconds 4
+    # The first launch of new files can be slow, on a CI machine above all.
+    $deadline = (Get-Date).AddSeconds(60)
+    do {
+        Start-Sleep -Milliseconds 500
+        $browser.Refresh()
+        $ready = $browser.HasExited -or ($browser.MainWindowHandle -ne 0 -and
+            (Get-CimInstance Win32_Process -Filter "ParentProcessId=$($browser.Id) AND CommandLine LIKE '%--type=renderer%'"))
+    } until ($ready -or (Get-Date) -gt $deadline)
+    if (!$ready) { throw 'No window or renderer after 60 seconds' }
+    Start-Sleep -Seconds 2
     if ($browser.HasExited) { throw "Early exit $($browser.ExitCode)" }
     $children = @(Get-CimInstance Win32_Process -Filter "ParentProcessId=$($browser.Id) AND Name='coeur_browser.exe'")
     $count = 0
@@ -75,7 +84,8 @@ try {
 } finally {
     $browser.Refresh()
     if (!$browser.HasExited) {
-        if (!$browser.CloseMainWindow() -or !$browser.WaitForExit(15000)) { throw "Close failed, PID $($browser.Id)" }
+        $sent = $browser.CloseMainWindow()
+        if (!$sent -or !$browser.WaitForExit(15000)) { throw "Close failed, PID $($browser.Id), window $($browser.MainWindowHandle), request sent $sent" }
     }
     if ($browser.ExitCode -ne 0) { throw "Exit $($browser.ExitCode)" }
     Start-Sleep -Seconds 1

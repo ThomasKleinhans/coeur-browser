@@ -49,7 +49,10 @@ try {
     # The default data folder, then its survival.
     $env:COEUR_BROWSER_URL = 'http://127.0.0.1:1/'
     $browser = Start-Process "$target\coeur_browser.exe" -PassThru
-    Start-Sleep 5
+    $deadline = (Get-Date).AddSeconds(60)
+    do { Start-Sleep 1; $browser.Refresh() } until ($browser.MainWindowHandle -ne 0 -or $browser.HasExited -or (Get-Date) -gt $deadline)
+    Start-Sleep 4
+    $browser.Refresh()
     Assert (!(Setup $download @())) 'no update while the browser is open'
     Assert (!(Setup $target @('-Uninstall'))) 'no removal while the browser is open'
     Assert ($browser.CloseMainWindow() -and $browser.WaitForExit(15000)) 'normal exit'
