@@ -77,7 +77,6 @@ fn field_text(field: &Textfield) -> String {
 /// have one, because a native view has a single parent.
 struct Navigation {
     panel: Panel,
-    drag_space: Option<Panel>,
     toggle: LabelButton,
     back: LabelButton,
     forward: LabelButton,
@@ -89,7 +88,7 @@ impl Navigation {
     fn install(compact: bool) -> Option<Self> {
         let width = if compact { 142 } else { ROW_WIDTH };
         let panel = sized(Rc::new(Cell::new(width)), BAR_HEIGHT)?;
-        let layout = stack_layout(&panel, true, edges(0, 0, 0, 0), 2, AxisAlignment::CENTER)?;
+        stack_layout(&panel, true, edges(0, 0, 0, 0), 2, AxisAlignment::CENTER)?;
         let control = |name, target| icon_control(name, target, 32, 32);
         let reload = sends(Command::Reload);
         let toggle = control(
@@ -108,16 +107,8 @@ impl Navigation {
         for button in [&toggle, &back, &forward, &load] {
             add_button(&panel, button);
         }
-        let drag_space = if compact {
-            None
-        } else {
-            let space = sized(Rc::new(Cell::new(0)), BAR_HEIGHT)?;
-            add_flex(&panel, &layout, &space);
-            Some(space)
-        };
         Some(Self {
             panel,
-            drag_space,
             toggle,
             back,
             forward,
@@ -186,7 +177,6 @@ pub struct Controls {
     divider: LabelButton,
     captions: [LabelButton; 3],
     maximized: Cell<Option<bool>>,
-    drag_space: Panel,
     corners: Vec<(OverlayController, LabelButton)>,
     last_geometry: Cell<Option<(i32, i32, i32, i32)>>,
     look: Cell<Option<(Theme, usize)>>,
@@ -475,8 +465,8 @@ impl Controls {
         let (star, _) = stack(true, edges(0, 0, 0, 4), 0, AxisAlignment::CENTER)?;
         add_button(&star, &favorite);
         add_panel(&top, &star);
-        let drag_space = sized(Rc::new(Cell::new(0)), BAR_HEIGHT)?;
-        add_flex(&top, &top_layout, &drag_space);
+        let space = sized(Rc::new(Cell::new(0)), BAR_HEIGHT)?;
+        add_flex(&top, &top_layout, &space);
         add_button(&top, &menu_button);
         add_button(&top, &divider);
         for caption in &captions {
@@ -529,7 +519,6 @@ impl Controls {
             divider,
             captions,
             maximized: Cell::new(None),
-            drag_space,
             corners,
             last_geometry: Cell::new(None),
             look: Cell::new(None),
@@ -918,6 +907,34 @@ impl Controls {
         }
     }
 
+    /// The top of the window moves it, except on the controls. Windows then
+    /// handles the drag, the double click and snapping by itself.
+    fn drag_regions(&self, window: &Window) -> Vec<DraggableRegion> {
+        let bars = self.bars.borrow();
+        let buttons = self
+            .navigation
+            .iter()
+            .flat_map(|n| [&n.toggle, &n.back, &n.forward, &n.load])
+            .chain([&self.favorite, &self.menu_button])
+            .chain(&self.captions)
+            .filter(|button| button.is_drawn() != 0)
+            .map(|button| button.bounds_in_screen());
+        let bar = Rect {
+            width: window.client_area_bounds_in_screen().width,
+            height: BAR_HEIGHT,
+            ..Default::default()
+        };
+        // CEF applies the regions in order, so the controls come last.
+        std::iter::once((bar, 1))
+            .chain(
+                buttons
+                    .chain([bars.slots[ADDRESS].bounds_in_screen()])
+                    .map(|bounds| (to_window(bounds, window), 0)),
+            )
+            .map(|(bounds, draggable)| DraggableRegion { bounds, draggable })
+            .collect()
+    }
+
     fn update_geometry(&self, window: &Window) {
         let maximized = window.is_maximized() != 0;
         if self.maximized.replace(Some(maximized)) != Some(maximized) {
@@ -930,23 +947,12 @@ impl Controls {
             label(&self.captions[1], "", name);
             self.captions[1].set_tooltip_text(Some(&CefString::from(name)));
         }
-        let region = |panel: &Panel| {
-            let bounds = window_bounds(panel, window);
-            (panel.is_drawn() != 0 && bounds.width > 0 && bounds.height > 0).then_some(
-                DraggableRegion {
-                    bounds,
-                    draggable: 1,
-                },
-            )
-        };
         // Under a panel, a click there must close the panel, not move the window.
-        let regions: Vec<_> = self.navigation[0]
-            .drag_space
-            .iter()
-            .chain([&self.drag_space])
-            .filter(|_| !self.popups.borrow().modal())
-            .filter_map(region)
-            .collect();
+        let regions = if self.popups.borrow().modal() {
+            Vec::new()
+        } else {
+            self.drag_regions(window)
+        };
         window.set_draggable_regions(Some(&regions));
 
         let page = window_bounds(&self.frame, window);
