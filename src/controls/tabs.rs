@@ -1,6 +1,8 @@
-//! Vertical tab rows in a list that scrolls.
+//! Vertical tab rows in a list that scrolls. Only the rows on screen have
+//! views, which move to other tabs as the list scrolls.
 use super::scroll::{MARK_ROOM, Scroller};
 use super::*;
+use std::collections::VecDeque;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum TabState {
@@ -299,20 +301,14 @@ impl Drop for Row {
 }
 
 wrap_panel_delegate! {
-    struct List { size: Rc<Cell<(i32, i32)>>, fill: Rc<Cell<u32>> }
+    struct List { places: surface::Places, fill: Rc<Cell<u32>> }
     impl ViewDelegate {
         fn on_theme_changed(&self, view: Option<&mut View>) {
             if let Some(view) = view { view.set_background_color(self.fill.get()); }
         }
-        fn preferred_size(&self, _view: Option<&mut View>) -> Size {
-            let (width, height) = self.size.get();
-            Size { width, height }
-        }
         fn on_layout_changed(&self, view: Option<&mut View>, _bounds: Option<&Rect>) {
             if let Some(panel) = view.and_then(|view| view.as_panel()) {
-                let count = panel.child_view_count() as i32;
-                let places: Vec<_> = (0..count).map(|i| place(i, self.size.get().0)).collect();
-                surface::spread(&panel, &places);
+                surface::spread(&panel, &self.places.borrow());
             }
         }
     }
@@ -324,10 +320,15 @@ pub(super) struct Tabs {
     new_tab: Row,
     pub scroll: Scroller,
     list: Panel,
-    size: Rc<Cell<(i32, i32)>>,
+    places: surface::Places,
     fill: Rc<Cell<u32>>,
     row_width: Rc<Cell<i32>>,
-    rows: RefCell<Vec<Row>>,
+    /// In the order of the list, starting at `first`.
+    rows: RefCell<VecDeque<Row>>,
+    first: Cell<usize>,
+    tabs: RefCell<Vec<TabItem>>,
+    active: Cell<Option<u64>>,
+    colors: Cell<Option<Palette>>,
     shapes: RefCell<[Shape; 2]>,
     revealed: Cell<Option<(u64, usize)>>,
 }
@@ -342,9 +343,9 @@ impl Tabs {
             .set_tooltip_text(Some(&CefString::from("New tab (Ctrl+T)")));
         new_tab.target.replace(Some(Command::New));
         add_panel(&panel, &new_tab.panel);
-        let size = Rc::new(Cell::new((ROW_WIDTH, 1)));
+        let places = surface::Places::default();
         let fill = Rc::<Cell<u32>>::default();
-        let list = panel_create(Some(&mut List::new(size.clone(), fill.clone())))?;
+        let list = panel_create(Some(&mut List::new(places.clone(), fill.clone())))?;
         let scroll = Scroller::new(&list)?;
         let mut view = View::from(&scroll.panel);
         panel.add_child_view(Some(&mut view));
@@ -354,10 +355,14 @@ impl Tabs {
             new_tab,
             scroll,
             list,
-            size,
+            places,
             fill,
             row_width: Rc::new(Cell::new(ROW_WIDTH)),
             rows: RefCell::default(),
+            first: Cell::default(),
+            tabs: RefCell::default(),
+            active: Cell::default(),
+            colors: Cell::default(),
             shapes: RefCell::default(),
             revealed: Cell::new(None),
         })
@@ -424,25 +429,6 @@ impl Tabs {
         if resized {
             self.restyle(colors);
         }
-        let mut rows = self.rows.borrow_mut();
-        while rows.len() > tabs.len() {
-            if let Some(row) = rows.pop() {
-                self.list
-                    .remove_child_view(Some(&mut View::from(&row.panel)));
-            }
-        }
-        while rows.len() < tabs.len() {
-            let Some(row) = Row::new(&self.row_width, true) else {
-                break;
-            };
-            row.theme(colors, &self.shapes.borrow());
-            add_panel(&self.list, &row.panel);
-            rows.push(row);
-        }
-        for (row, tab) in rows.iter().zip(tabs) {
-            row.show(tab, active == Some(tab.id), colors);
-        }
-        self.size.set((width, height));
         self.scroll.fit(ROW_WIDTH, visible, height);
         // Follow the selection, but never fight the user's own scrolling.
         let current = active.and_then(|id| {
@@ -457,6 +443,68 @@ impl Tabs {
             let top = index as i32 * PITCH;
             self.scroll.reveal(top, top + ROW_HEIGHT);
         }
+        if *self.tabs.borrow() != tabs {
+            self.tabs.replace(tabs.to_vec());
+        }
+        self.active.set(active);
+        self.colors.set(Some(*colors));
+        self.fill();
+    }
+
+    /// Gives the rows on screen, and one on each side, to their tabs. The side
+    /// rows let the Tab key continue past the edge of the list.
+    pub fn fill(&self) {
+        let Some(colors) = self.colors.get() else {
+            return;
+        };
+        let tabs = self.tabs.borrow();
+        let mut rows = self.rows.borrow_mut();
+        let (offset, visible) = self.scroll.position();
+        let (first, count) = window_of(offset, visible, tabs.len());
+        while rows.len() > count {
+            if let Some(row) = rows.pop_back() {
+                self.list
+                    .remove_child_view(Some(&mut View::from(&row.panel)));
+            }
+        }
+        while rows.len() < count {
+            let Some(row) = Row::new(&self.row_width, true) else {
+                break;
+            };
+            row.theme(&colors, &self.shapes.borrow());
+            add_panel(&self.list, &row.panel);
+            rows.push_back(row);
+        }
+        // A row that leaves one end serves the other, so the rest keep their
+        // tab, their focus and their pointer state.
+        let last = rows.len() as i32 - 1;
+        let moved = first as isize - self.first.replace(first) as isize;
+        if last > 0 && moved.unsigned_abs() < rows.len() {
+            for _ in 0..moved.unsigned_abs() {
+                let (row, index) = if moved > 0 {
+                    (rows.pop_front(), last)
+                } else {
+                    (rows.pop_back(), 0)
+                };
+                let Some(row) = row else { break };
+                self.list
+                    .reorder_child_view(Some(&mut View::from(&row.panel)), index);
+                if moved > 0 {
+                    rows.push_back(row);
+                } else {
+                    rows.push_front(row);
+                }
+            }
+        }
+        let width = self.row_width.get();
+        let places: Vec<_> = (0..rows.len())
+            .map(|index| place((first + index) as i32, width))
+            .collect();
+        for (row, tab) in rows.iter().zip(&tabs[first..]) {
+            row.show(tab, self.active.get() == Some(tab.id), &colors);
+        }
+        surface::spread(&self.list, &places);
+        self.places.replace(places);
     }
 
     /// The tab whose visible row contains a point of the screen.
@@ -485,11 +533,36 @@ impl Tabs {
     }
 }
 
+/// First tab that needs a row, and how many do.
+fn window_of(offset: i32, visible: i32, tabs: usize) -> (usize, usize) {
+    if visible <= 0 {
+        return (0, 0);
+    }
+    let first = ((offset / PITCH - 1).max(0) as usize).min(tabs);
+    let end = ((offset + visible) / PITCH + 2).max(0) as usize;
+    (first, end.min(tabs) - first)
+}
+
 fn place(index: i32, width: i32) -> Rect {
     Rect {
         x: 0,
         y: index * PITCH,
         width,
         height: ROW_HEIGHT,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rows_cover_the_visible_part_of_the_list() {
+        assert_eq!(window_of(0, 0, 9), (0, 0));
+        assert_eq!(window_of(0, 5 * PITCH, 3), (0, 3));
+        assert_eq!(window_of(0, 5 * PITCH, 900), (0, 7));
+        assert_eq!(window_of(10 * PITCH, 5 * PITCH, 900), (9, 8));
+        let end = 900 * PITCH - 5 * PITCH;
+        assert_eq!(window_of(end, 5 * PITCH, 900), (894, 6));
     }
 }

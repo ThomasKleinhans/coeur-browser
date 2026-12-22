@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- New interface for every panel, page and question, in dark and light themes. A **⋯** menu replaces the extensions button.
+- The tab list scrolls instead of being split into pages. Right-click a tab for its actions.
+- The address bar suggests your tabs, favourites and history while you type. Nothing is sent before you press Enter.
+- Added find in page (Ctrl+F) and zoom (Ctrl+Plus, Ctrl+Minus, Ctrl+0).
+- Workspaces have a colour you choose, and can be renamed, moved and deleted.
+- History and favourites have their own pages with search. History shows times and can be erased line by line.
+- Settings have five sections, including the search engine, answers given to each site, limits for automatic sleep and all shortcuts.
+- A panel for each site shows the connection, its permissions and blocked requests.
 - A tab that wakes after sleep returns to its reading position and keeps its back and forward history. Closing the browser keeps the position of sleeping tabs, not their history.
 - A tab can sleep again after you follow a link in it. Pages with typed text, and pages reached by submitting a form, still stay loaded.
 - Added downloads. Windows asks where to save each file, and the downloads list (Ctrl+J) shows progress, errors, cancel and show in folder. Closing a tab or the window during a download asks for confirmation.

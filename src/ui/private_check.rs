@@ -56,7 +56,8 @@ fn tick(shell: &mut Shell, phase: u32) {
         5 if ready => {
             // What a link that opens a new tab sends.
             shell.receive(active, Event::Popup(page("private-3")));
-            (vec![], 6)
+            // Chromium remembers the zoom of each site.
+            (vec![Zoom(core::Zoom::In)], 6)
         }
         6 if ready && private.len() == 3 => {
             let mut commands: Vec<_> = normal.map(Select).into_iter().collect();
@@ -65,7 +66,8 @@ fn tick(shell: &mut Shell, phase: u32) {
             (commands, 7)
         }
         8 if ready && private.len() == 1 => (vec![Go(page("private-4"))], 9),
-        9 | 20 if ready => (vec![CloseWindow], 99),
+        9 if ready => (vec![CloseWindow], 99),
+        20 if ready => (vec![Zoom(core::Zoom::In), CloseWindow], 99),
         // The script ends the process here.
         31 if ready => (vec![Go(page("private-5"))], 98),
         _ => {

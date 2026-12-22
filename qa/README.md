@@ -116,6 +116,28 @@ python qa/network-check.py --exe $exe
 
 Run it, and the private tab check, after each CEF update.
 
+## Web features and recovery
+
+```powershell
+python qa/compatibility-check.py --exe $exe
+```
+
+Requires `psutil` and `pillow`. Works with a normal build. Uses each web feature
+on a local page, then ends the process of a page and stops its server. It also
+fails when a known gap starts working. Update the
+[compatibility report](../docs/compatibility.md) with the result.
+
+## Every view
+
+Build with `tab-smoke` as above, then:
+
+```powershell
+python qa/scenes.py $exe target/scenes
+```
+
+Requires `pillow`. Captures the 26 views in both themes, with made-up data. Look
+at the pictures: the check only fails when a view is missing.
+
 ## Sandbox
 
 ```powershell

@@ -98,6 +98,11 @@ impl Scroller {
         self.move_to(self.offset.get());
     }
 
+    /// How far the content has moved, and the visible height.
+    pub fn position(&self) -> (i32, i32) {
+        (self.offset.get(), self.size.get().1)
+    }
+
     /// Shows lines of the content.
     pub fn reveal(&self, top: i32, bottom: i32) {
         let (_, visible, _) = self.size.get();

@@ -1,6 +1,6 @@
 [package]
 name = "coeur-browser"
-version = "0.0.7"
+version = "0.0.5"
 edition = "2024"
 license = "GPL-3.0-only"
 repository = "https://github.com/ThomasKleinhans/coeur-browser"

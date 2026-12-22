@@ -825,6 +825,7 @@ impl Controls {
     /// Scrolls the list under a point of the screen.
     pub fn wheel(&self, x: i32, y: i32, distance: i32) {
         self.scrollers(&mut |scroller| scroller.wheel(x, y, distance));
+        self.tabs.fill();
     }
 
     /// Gives the keyboard back to the open panel.
@@ -841,6 +842,7 @@ impl Controls {
                 scroller.follow(&focused);
                 false
             });
+            self.tabs.fill();
         }
     }
 

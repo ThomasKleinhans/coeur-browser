@@ -170,8 +170,5 @@ fn show(shell: &mut Shell, index: usize) {
     shell.window.set_title(Some(&CefString::from(
         format!("Scene {index:02} {theme} {name}").as_str(),
     )));
-    // Input sent to the window can be tried on the last listed view.
-    if std::env::var_os("COEUR_BROWSER_HOLD").is_none() {
-        schedule(index + 1, 900);
-    }
+    schedule(index + 1, 900);
 }

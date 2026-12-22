@@ -113,6 +113,13 @@ def traces(profile):
     return found
 
 
+def zoomed(profile):
+    """Sites whose zoom Chromium has written in the profile."""
+    settings = json.loads((profile / "Default/Preferences").read_text(encoding="utf-8"))
+    levels = settings.get("partition", {}).get("per_host_zoom_levels", {})
+    return [site for sites in levels.values() for site in sites]
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--exe", required=True)
@@ -149,6 +156,7 @@ def main():
         found = traces(profile)
         assert {"normal-1", "normal-2"} <= set(found), f"the search finds no normal page: {found}"
         assert not any(name.startswith("private") for name in found), found
+        assert not zoomed(profile), zoomed(profile)
         print("PASS no trace in the profile after a normal exit")
         own = {"History", "Top Sites", "ukm_db"} & set.union(*found.values())
         assert not own, f"Chromium keeps its own record of normal pages: {own}"
@@ -158,6 +166,7 @@ def main():
         pages = [path for path in server.seen if path.startswith("/mark")]
         assert pages == ["/mark?normal-2"], pages
         print("PASS private tabs are not restored")
+        assert zoomed(profile) == ["127.0.0.1"], "the zoom of a normal page was not found"
 
         app = start(args.exe, "private-killed", profile, server)
         deadline = time.monotonic() + args.timeout

@@ -32,25 +32,32 @@ cargo test --locked --workspace
 
 1. Launch the release executable. A fresh profile opens `https://example.com/`.
 2. Press Ctrl+T to create a tab. Enter `https://www.iana.org/` and press Enter. Follow a link and use Back, Forward, and Reload. Try Stop during a load.
-3. Switch tabs with Ctrl+Tab. Close a tab with Ctrl+W and reopen it with Ctrl+Shift+T. When the tabs do not all fit in the sidebar, use **Previous** and **Next**.
+3. Switch tabs with Ctrl+Tab. Close a tab with Ctrl+W and reopen it with Ctrl+Shift+T. When the tabs do not all fit in the sidebar, turn the wheel over the list.
 4. Close the window and relaunch with the same profile. The previously selected tab opens automatically. Select another restored tab to load its page. Close every tab until one remains, then close that last tab to exit. Relaunch to restore it.
 5. To check pointer and keyboard input, use Tab in a page, scroll, and resize the window. Run the smoke test for a bounded check that the observed browser process tree exits.
 
 | Action | Shortcut |
 | --- | --- |
-| Focus and select the address | Ctrl+L |
-| New tab / Close current tab | Ctrl+T / Ctrl+W |
-| Reopen the most recently closed tab | Ctrl+Shift+T |
-| New private tab | Ctrl+Shift+N |
+| New tab / New private tab | Ctrl+T / Ctrl+Shift+N |
+| Close tab / Reopen closed tab | Ctrl+W / Ctrl+Shift+T |
 | Next / Previous tab | Ctrl+Tab / Ctrl+Shift+Tab |
+| Move tab up / down | Ctrl+Shift+Page up / Page down |
+| Next / Previous workspace | Ctrl+Shift+Right / Ctrl+Shift+Left |
+| Edit the address | Ctrl+L |
 | Back / Forward | Alt+Left / Alt+Right |
 | Reload | Ctrl+R or F5 |
-| Downloads | Ctrl+J |
+| Find in page | Ctrl+F |
+| Zoom in / out / reset | Ctrl+Plus / Ctrl+Minus / Ctrl+0 |
+| Add to favourites | Ctrl+D |
 | Print | Ctrl+P |
+| Search and commands | Ctrl+K |
+| Favourites / History / Downloads | Ctrl+Shift+O / Ctrl+H / Ctrl+J |
+| Show or hide the sidebar | Ctrl+Shift+B |
+| Settings | Ctrl+comma |
 
 ### Search and local data
 
-The address field accepts HTTP and HTTPS URLs, adds HTTPS to recognized bare hosts such as `example.com`, and sends ordinary search terms to DuckDuckGo by default. Change the provider in the launch shell by setting `COEUR_BROWSER_SEARCH` to an HTTPS URL with exactly one `{query}` placeholder in its query string. The application URL-encodes the term before substitution. The configured provider receives submitted terms.
+The address field accepts HTTP and HTTPS URLs, adds HTTPS to recognized bare hosts such as `example.com`, and sends ordinary search terms to DuckDuckGo by default. Suggestions come only from your tabs, favourites and history, so nothing is sent while you type. Choose another search engine in the settings, or give an HTTPS address with one `{query}` placeholder. The chosen engine receives submitted terms. `COEUR_BROWSER_SEARCH` sets that address for one launch.
 
 ```powershell
 $env:COEUR_BROWSER_SEARCH = 'https://www.google.com/search?q={query}'
@@ -61,43 +68,34 @@ The default profile is `%LOCALAPPDATA%\CoeurBrowser`. It holds Chromium's browsi
 
 Set `COEUR_BROWSER_PROFILE` to another absolute path for a separate local profile. The QA harness also sets `COEUR_BROWSER_URL` to a loopback start page and supplies a fresh temporary profile.
 
-### Native shell
+### Interface
 
-The sidebar holds the navigation buttons, up to four recent favourites as
-tiles, the vertical tabs and the workspaces. When the tabs do not all fit,
-**Previous** and **Next** show the adjacent page. A tab shows its close
-button on hover or when selected. Keyboard focus reaches the native buttons
-via Tab, and Ctrl+Tab cycles through all tabs.
+The sidebar holds the navigation buttons, up to four favourites as tiles, the
+tabs and the workspaces. The tab list scrolls. A tab shows its close button on
+hover or when selected. Right-click a tab to pin it, move it, add it to the
+favourites or let it sleep.
 
 The address bar shows the site and the page title. Click it or press Ctrl+L to
-edit the full URL. Escape restores the URL, then returns to the page. A padlock
-marks HTTPS and a globe marks other schemes. The icon is descriptive.
-Certificate failures appear in the page status and Chromium keeps control of
-certificate validation.
+edit the full address, with suggestions below. The icon at its left opens the
+site panel: connection, permissions and blocked requests. The star adds the page
+to the favourites.
 
-The star adds the page to the favourites. The puzzle button opens a menu with
-the command palette, favourites, history, theme and settings. Extensions are
-not supported, and the menu says so. Settings also open with Ctrl+comma. The
-shell starts in the dark theme and stores the chosen theme in the protected
-session on normal exit. Web content keeps its own appearance.
+The **⋯** button opens the menu, with zoom, find in page, print, favourites,
+history, downloads and settings. History, favourites and settings open in place
+of the page, which stays loaded behind them. Extensions are not supported.
 
-See the [design decision](docs/adr/0004-native-shell.md).
+The dark theme is the default. The theme applies to Coeur only, sites keep their
+own colours. See the [design decision](docs/adr/0013-interface.md).
 
 ### Workspaces and command palette
 
-The sidebar footer shows up to six coloured workspace dots. Each workspace
-tints the whole shell with its colour. Use **+** to create a workspace and **Ctrl+Shift+Left/Right**
-to switch. The bar lists the selected workspace's tabs. A workspace remembers
-its selected tab. When reopening the app, the other tabs load on demand.
-All workspaces share one Chromium profile and its site data.
+The sidebar footer shows up to six workspaces as coloured dots. Each one tints
+the interface with its colour. Use **+** to create one, and right-click a dot to
+change its name, colour or position, or to delete it. A workspace remembers its
+selected tab. After a restart, the other tabs load when you select them. All
+workspaces share one Chromium profile and its site data.
 
-- **Ctrl+K** opens the command palette with search across open tabs,
-  favourites and history. Use the visible controls to move the active tab
-  to the next workspace, pin it, reorder it or reorder the active workspace.
-- Select **Rename** and type the name after the suggested prefix, then press
-  Enter. **Ctrl+Shift+T** reopens the most recently closed tab in its workspace.
-- **Ctrl+D** toggles the current page in favourites. Search with `favourites:`
-  or `history:` to show only that section. **Ctrl+Shift+B** toggles the sidebar.
+**Ctrl+K** searches your open tabs, favourites, history and commands.
 
 ### Site permissions and browsing data
 
@@ -106,11 +104,11 @@ clipboard, the question appears above the page. **Allow** and **Block** are
 remembered for that site. **Not now** refuses once. Screen sharing and every
 other request are refused.
 
-The settings (**Ctrl+comma**) show the answers for the current site and
-**Reset site permissions**. **Erase history** clears visited pages and recently
-closed tabs. **Erase browsing data** also signs you out of sites and removes
-permissions, cookies and the cache. Quit the browser afterwards to remove the
-remaining site data. Open tabs, favourites, workspaces and downloaded files
+The site panel shows the answers for the current site, and **Settings > Privacy**
+lists them for every site. **Erase…** there offers two choices: the history with
+recently closed tabs, or all browsing data. The second one also signs you out of
+sites and removes permissions, cookies and the cache. Quit the browser afterwards
+to remove the remaining site data. Open tabs, favourites, workspaces and downloaded files
 stay. See the [decision and its limits](docs/adr/0008-site-permissions-and-erasure.md).
 
 ### Private tabs
@@ -123,10 +121,10 @@ network can still see what you visit. See the [decision and its limits](docs/adr
 
 ### Ad and tracker blocking
 
-Requests that match EasyList or EasyPrivacy are blocked. The settings show how
-many were blocked on the page. **Allow ads on this site** helps when a site no
-longer works, and **Turn ad blocking off** applies everywhere. Both reload the
-page. Ads served by the site itself, and the empty spaces left by blocked ones,
+Requests that match EasyList or EasyPrivacy are blocked. The site panel shows how
+many were blocked on the page and can allow ads there, which helps when a site no
+longer works. **Settings > Privacy** turns blocking off everywhere. Both reload
+the page. Ads served by the site itself, and the empty spaces left by blocked ones,
 can remain. The lists come with each version and are never downloaded by the
 browser. See the [decision and its limits](docs/adr/0009-content-blocking.md).
 
@@ -141,19 +139,19 @@ transfer. Pause and resume are not available. See the [decision](docs/adr/0007-d
 
 ### Tab sleep and resource use
 
-- **Allow auto sleep** then **Confirm auto sleep** permits one discard of the selected page after you switch away. Choose **Revoke auto sleep** to withdraw permission while the page is selected. Navigating, reactivating the page, or interacting with content revokes consent. The policy leaves unapproved pages live.
-- **Sleep tab** then **Confirm sleep** switches to another tab and releases the memory of the selected page. At least two tabs are required. The tab stays in the sidebar. Selecting it reloads the page at the same reading position, with its back and forward history. Save your work first: script state and form edits are lost. If the page shares its process with another tab, its history is lost too. See the [decision and its limits](docs/adr/0006-wake-restoration.md).
-- **Protect tab** prevents both automatic and manual sleep. This preference survives normal shutdown. The browser also excludes pages reached by submitting a form and pages that are loading, have observed interaction or capture, or display a page error. CEF can report capture, while the app relies on explicit consent and tab protection for cases such as playback, picture-in-picture, and script-managed drafts.
-- A page that is not in memory has a faded badge in the sidebar. Accessible names also announce loading, errors, sleep and protection. The resource row shows process-tree private commit, CPU as a percentage of one logical core, observed process count, live and asleep counts, and the most recent sleep reason.
+- **Put to sleep**, in the menu of a tab, releases the memory of its page. The tab stays in the sidebar. Selecting it reloads the page at the same reading position, with its back and forward history. Save your work first: script state and form edits are lost. If the page shares its process with another tab, its history is lost too. See the [decision and its limits](docs/adr/0006-wake-restoration.md).
+- **Can sleep by itself** lets Coeur do it once, after you leave the tab. Navigating, coming back to the page or interacting with it withdraws that permission. Other tabs always stay loaded.
+- **Keep awake** prevents both, and is remembered after a restart. Pages reached by submitting a form, and pages that are loading, were typed in, use the camera or microphone, or show an error, are never put to sleep.
+- A sleeping tab has a faded badge. **Settings > Sleep and memory** shows the memory and processor use of all Coeur processes, the number of loaded and sleeping tabs, and the limits for automatic sleep.
 
-Set these environment variables in the launch shell to tune automatic sleep. Restart the browser to apply changes.
+These environment variables replace the limits of the settings for one launch.
 
-| Variable | Default | Effect |
-| --- | ---: | --- |
-| `COEUR_BROWSER_BUDGET_MIB` | 2048 | Soft process-tree private commit threshold in MiB. `0` disables pressure from this threshold. |
-| `COEUR_BROWSER_MAX_LIVE` | 12 | Soft live view threshold, including protected views. `0` disables this trigger. |
-| `COEUR_BROWSER_IDLE_SECS` | 1800 | Maximum eligible idle time before an idle-triggered sleep. `0` disables this trigger. |
-| `COEUR_BROWSER_COOLDOWN_SECS` | 60 | Minimum age of the live view and minimum time since it moved to the background. The minimum accepted effective value is one second. |
+| Variable | Effect |
+| --- | --- |
+| `COEUR_BROWSER_BUDGET_MIB` | Memory of all processes, in MiB. `0` disables this limit. |
+| `COEUR_BROWSER_MAX_LIVE` | Number of loaded tabs, those kept awake included. `0` disables this limit. |
+| `COEUR_BROWSER_IDLE_SECS` | Idle time of a tab. `0` disables this limit. |
+| `COEUR_BROWSER_COOLDOWN_SECS` | Least time between loading or leaving a tab and its sleep. Default 60. |
 
 The policy takes the least recently active eligible tab and closes at most one view at a time. If each background tab is protected or ineligible, the browser can exceed the targets. RAM and CPU are estimates for the observed process tree. Shared processes prevent meaningful per-tab attribution.
 
@@ -179,7 +177,8 @@ The Windows entry point uses CEF's matching sandbox-enabled bootstrap executable
 - The supported target is Windows 11 x86-64. The prototype has one window. User-initiated HTTP(S) links that request a supported tab disposition can open a new tab. Other pop-ups and links to other programs are blocked.
 - Restored background tabs initially use only session metadata. A live background view keeps its Chromium state until closed or discarded. This release implements discard and reload. Multi-window support, extensions, and synchronization are not available.
 - Videos and calls that need H.264, HEVC or AAC, and protected streaming services, do not play. PDF files open in the browser. See the [details](docs/adr/0010-documents-and-media.md).
-- Web compatibility, hardware acceleration across drivers, IME, accessibility, and mixed-DPI behavior need broader coverage.
+- Chromium remembers the zoom chosen for each site in the profile. Erasing the history keeps it, erasing all browsing data removes it.
+- The [compatibility report](docs/compatibility.md) lists what was tested. Hardware acceleration across drivers, IME, accessibility, and mixed-DPI behavior need broader coverage.
 
 ## Contributing and releases
 

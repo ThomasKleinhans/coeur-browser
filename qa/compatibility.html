@@ -1,0 +1,177 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Compatibility</title>
+<style>
+  body { font: 16px/1.5 "Segoe UI"; margin: 32px; container-type: inline-size; }
+  #grid { display: grid; grid-template-columns: subgrid; }
+  form:has(input:invalid) { outline: 1px solid red; }
+  li.no { color: #b00; }
+</style>
+<h1>Compatibility</h1>
+<form id="form"><input name="name" required><input type="date" name="day"><select name="pick"><option>a<option>b</select></form>
+<div id="host"></div>
+<ul id="list"></ul>
+<script type="module">
+const tests = {};
+const test = (name, run) => { tests[name] = run; };
+const once = (target, event) => new Promise((done, fail) => {
+  target.addEventListener(event, done, { once: true });
+  target.addEventListener("error", () => fail(new Error("error event")), { once: true });
+});
+
+test("CSS grid, subgrid, :has, container queries, nesting", () =>
+  CSS.supports("grid-template-columns: subgrid") && CSS.supports("selector(:has(a))")
+  && CSS.supports("container-type: inline-size") && CSS.supports("selector(&)"));
+test("Web components and shadow DOM", () => {
+  customElements.define("x-card", class extends HTMLElement {
+    connectedCallback() { this.attachShadow({ mode: "open" }).innerHTML = "<slot></slot>"; }
+  });
+  const card = document.createElement("x-card");
+  document.querySelector("#host").append(card);
+  return card.shadowRoot !== null;
+});
+test("Form values and validation", () => {
+  const form = document.querySelector("#form");
+  const before = form.checkValidity();
+  form.name.value = "Ada"; form.day.value = "2026-01-31"; form.pick.value = "b";
+  const data = Object.fromEntries(new FormData(form));
+  return !before && form.checkValidity() && data.name === "Ada" && data.pick === "b";
+});
+test("Form submission", async () => {
+  const answer = await fetch("/echo", { method: "POST", body: new URLSearchParams({ q: "a b" }) });
+  return await answer.text() === "q=a+b";
+});
+test("Single-page navigation", async () => {
+  history.pushState({ step: 1 }, "", "?step=1");
+  history.pushState({ step: 2 }, "", "?step=2");
+  const back = once(window, "popstate");
+  history.back();
+  return (await back).state.step === 1;
+});
+test("Streaming fetch and abort", async () => {
+  const reader = (await fetch("/echo", { method: "POST", body: "x".repeat(100000) })).body.getReader();
+  let size = 0;
+  for (let part; !(part = await reader.read()).done;) size += part.value.length;
+  const stop = new AbortController();
+  const slow = fetch("/slow", { signal: stop.signal }).catch(error => error.name);
+  stop.abort();
+  return size === 100000 && await slow === "AbortError";
+});
+test("Server-sent events", async () => {
+  const source = new EventSource("/events");
+  const message = await once(source, "message");
+  source.close();
+  return message.data === "hello";
+});
+test("Local storage and cookies", () => {
+  localStorage.setItem("a", "1");
+  document.cookie = "a=1";
+  return localStorage.getItem("a") === "1" && document.cookie.includes("a=1");
+});
+test("IndexedDB", async () => {
+  const open = indexedDB.open("db", 1);
+  open.onupgradeneeded = () => open.result.createObjectStore("s");
+  await once(open, "success");
+  const work = open.result.transaction("s", "readwrite");
+  work.objectStore("s").put("v", "k");
+  await once(work, "complete");
+  const read = open.result.transaction("s").objectStore("s").get("k");
+  await once(read, "success");
+  return read.result === "v";
+});
+test("Workers", async () => {
+  const worker = new Worker(URL.createObjectURL(new Blob(["postMessage(6 * 7)"])));
+  return (await once(worker, "message")).data === 42;
+});
+test("Service worker", async () => {
+  const worker = await navigator.serviceWorker.register("/worker.js");
+  await navigator.serviceWorker.ready;
+  return worker.unregister();
+});
+test("WebAssembly", async () =>
+  (await WebAssembly.instantiate(new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0]))).instance !== undefined);
+test("Canvas 2D", () => {
+  const context = document.createElement("canvas").getContext("2d");
+  context.fillStyle = "#123456";
+  context.fillRect(0, 0, 1, 1);
+  return context.getImageData(0, 0, 1, 1).data[1] === 0x34;
+});
+test("WebGL 2", () => document.createElement("canvas").getContext("webgl2") !== null);
+test("WebGPU adapter", async () => await navigator.gpu?.requestAdapter() != null);
+test("Web Audio rendering", async () => {
+  const audio = new OfflineAudioContext(1, 128, 44100);
+  const tone = audio.createOscillator();
+  tone.connect(audio.destination);
+  tone.start();
+  return (await audio.startRendering()).getChannelData(0).some(value => value !== 0);
+});
+test("Video recorded and played in WebM", async () => {
+  const canvas = document.createElement("canvas");
+  const context = canvas.getContext("2d");
+  const recorder = new MediaRecorder(canvas.captureStream(30), { mimeType: "video/webm" });
+  const parts = [];
+  recorder.ondataavailable = event => parts.push(event.data);
+  recorder.start();
+  for (let i = 0; i < 12; i++) {
+    context.fillStyle = `hsl(${i * 30} 80% 50%)`;
+    context.fillRect(0, 0, 300, 150);
+    await new Promise(done => setTimeout(done, 40));
+  }
+  recorder.stop();
+  await once(recorder, "stop");
+  const video = document.createElement("video");
+  video.muted = true;
+  video.src = URL.createObjectURL(new Blob(parts));
+  await video.play();
+  return video.videoWidth === 300;
+});
+test("Peer connection", async () => {
+  const [one, two] = [new RTCPeerConnection(), new RTCPeerConnection()];
+  one.onicecandidate = event => two.addIceCandidate(event.candidate);
+  two.onicecandidate = event => one.addIceCandidate(event.candidate);
+  const channel = one.createDataChannel("c");
+  await one.setLocalDescription();
+  await two.setRemoteDescription(one.localDescription);
+  await two.setLocalDescription();
+  await one.setRemoteDescription(two.localDescription);
+  await once(channel, "open");
+  one.close(); two.close();
+  return true;
+});
+test("Animations and view transitions", async () => {
+  await document.body.animate([{ opacity: 0.5 }, { opacity: 1 }], 50).finished;
+  return "startViewTransition" in document;
+});
+test("Dialog and popover", () => {
+  const dialog = document.createElement("dialog");
+  document.body.append(dialog);
+  dialog.showModal();
+  const open = dialog.open;
+  dialog.close();
+  return open && "popover" in HTMLElement.prototype;
+});
+test("Dates and numbers in the language of the user", () =>
+  new Intl.NumberFormat("fr-FR", { style: "currency", currency: "EUR" }).format(1.5).includes("€"));
+
+const plays = type => MediaSource.isTypeSupported(type);
+test("VP9, AV1 and Opus", () => plays('video/webm; codecs="vp9"')
+  && plays('video/mp4; codecs="av01.0.04M.08"') && plays('audio/webm; codecs="opus"'));
+// Known limits: the check fails when one of them changes, so the README follows.
+test("limit: H.264", () => plays('video/mp4; codecs="avc1.42E01E"'));
+test("limit: AAC", () => plays('audio/mp4; codecs="mp4a.40.2"'));
+test("limit: protected streaming", async () => {
+  const setup = [{ videoCapabilities: [{ contentType: 'video/webm; codecs="vp9"' }] }];
+  return navigator.requestMediaKeySystemAccess("com.widevine.alpha", setup).then(() => true, () => false);
+});
+
+const results = {};
+for (const [name, run] of Object.entries(tests)) {
+  const late = new Promise(done => setTimeout(done, 5000, "no answer"));
+  results[name] = await Promise.race([Promise.resolve().then(run).catch(String), late]);
+  const line = document.createElement("li");
+  line.textContent = `${name}: ${results[name] === true ? "yes" : results[name] || "no"}`;
+  line.className = results[name] === true ? "" : "no";
+  document.querySelector("#list").append(line);
+}
+await fetch("/results", { method: "POST", body: JSON.stringify(results) });
+</script>
