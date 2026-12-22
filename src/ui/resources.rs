@@ -101,6 +101,9 @@ impl Shell {
             }
             if let Some(page) = self.live.get_mut(&active) {
                 page.activity.allowed = false;
+                if let Some(request) = &mut page.request {
+                    request.shown = Instant::now();
+                }
             }
         }
     }
@@ -325,6 +328,7 @@ impl Live {
             && !self.activity.capture
             && !self.activity.interacted
             && self.notice.is_empty()
+            && self.request.is_none()
             && !self.submitted()
     }
 }

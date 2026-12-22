@@ -1,14 +1,17 @@
 //! CEF owns these handlers. Only copied values leave the UI-thread callbacks,
 //! so queued events never retain a browser, a frame or a borrowed CEF string.
 use crate::{
-    core::{Download, Id, safe_url},
+    core::{Download, Id, Permission, safe_url},
     ui::event,
 };
 use cef::*;
 
 mod downloads;
+mod permissions;
 use downloads::Transfers;
 pub use downloads::cancel_download;
+use permissions::Permissions;
+pub use permissions::{answer, forget_site};
 
 pub enum Event {
     Interaction,
@@ -23,6 +26,14 @@ pub enum Event {
     Error(String),
     Popup(String),
     Download(Download),
+    Permission {
+        request: u64,
+        origin: String,
+        /// The page asks for itself, not an embedded frame.
+        own: bool,
+        wanted: Vec<Permission>,
+    },
+    PermissionGone,
     Crashed,
     Ready,
     Closed,
@@ -40,6 +51,7 @@ wrap_client! {
         fn display_handler(&self) -> Option<DisplayHandler> { Some(Display::new(self.id)) }
         fn load_handler(&self) -> Option<LoadHandler> { Some(Load::new(self.id)) }
         fn request_handler(&self) -> Option<RequestHandler> { Some(Navigation::new(self.id)) }
+        fn permission_handler(&self) -> Option<PermissionHandler> { Some(Permissions::new(self.id)) }
         fn download_handler(&self) -> Option<DownloadHandler> { Some(Transfers::new(self.id)) }
     }
 }
@@ -264,6 +276,26 @@ fn scroll_offset(reply: &[u8]) -> Option<[i32; 2]> {
     let viewport = reply.get("cssLayoutViewport")?;
     let read = |key| Some(viewport.get(key)?.as_f64()?.clamp(0.0, i32::MAX as f64) as i32);
     Some([read("pageX")?, read("pageY")?])
+}
+
+wrap_completion_callback! {
+    struct Finished {}
+    impl CompletionCallback {}
+}
+
+/// Cookies, sign-ins and the network cache go now. Other site storage is on
+/// disk only and goes with the profile folder, see `storage::erase_pending`.
+pub fn erase_network_data() {
+    if let Some(cookies) = cookie_manager_get_global_manager(None) {
+        cookies.delete_cookies(None, None, None);
+        cookies.flush_store(None);
+    }
+    if let Some(context) = request_context_get_global_context() {
+        // This CEF version crashes when these calls get no callback.
+        context.clear_http_cache(Some(&mut Finished::new()));
+        context.clear_http_auth_credentials(Some(&mut Finished::new()));
+        context.clear_certificate_exceptions(None);
+    }
 }
 
 fn load_error(code: Errorcode) -> String {

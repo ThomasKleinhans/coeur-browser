@@ -7,8 +7,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use url::Url;
 
 mod downloads;
+mod permissions;
 mod productivity;
 pub use downloads::{Download, Downloads, Progress, VISIBLE_DOWNLOADS, file_name};
+pub use permissions::{Answer, Permission, SiteRule, origin, permission_question};
 pub use productivity::{MAX_WORKSPACES, PageRecord, Workspace, clean_label};
 
 pub type Id = u64;
@@ -56,6 +58,10 @@ pub enum Command {
     CancelDownload(u32),
     ShowDownload(u32),
     ClearDownloads,
+    Permission(Answer),
+    ResetSite,
+    EraseHistory,
+    EraseData,
     MinimizeWindow,
     MaximizeWindow,
     CloseWindow,
@@ -108,6 +114,8 @@ pub struct Session {
     #[serde(default)]
     pub history: Vec<PageRecord>,
     #[serde(default)]
+    pub permissions: Vec<SiteRule>,
+    #[serde(default)]
     pub compact: bool,
     next_id: Id,
     #[serde(default)]
@@ -129,6 +137,7 @@ impl Session {
             workspaces: productivity::initial_workspaces(),
             favorites: Vec::new(),
             history: Vec::new(),
+            permissions: Vec::new(),
             compact: false,
             next_id: 1,
             closed: VecDeque::new(),
@@ -196,6 +205,7 @@ impl Session {
         self.next_id > 0
             && self.next_id <= u64::MAX / 2
             && self.valid_productivity()
+            && self.valid_permissions()
             && self.tabs.iter().all(|tab| {
                 tab.id > 0 && tab.id < self.next_id && ids.insert(tab.id) && safe_url(&tab.url)
             })

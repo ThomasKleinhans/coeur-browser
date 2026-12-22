@@ -66,6 +66,17 @@ That build saves in a temporary folder without the Windows dialog. The check
 covers names, the web origin mark, cancel, broken transfers and the
 confirmation before closing. Check the save dialog by hand in a normal build.
 
+## Permissions and data erasure
+
+Build with `tab-smoke` as above, then:
+
+```powershell
+python qa/privacy-check.py --exe $exe
+```
+
+Keep the window visible: Chromium holds back questions from a hidden page. Run
+one check at a time. No camera, microphone or clipboard is used.
+
 ## Sandbox
 
 ```powershell

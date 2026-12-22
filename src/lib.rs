@@ -21,7 +21,7 @@ fn is_fixture_url(url: &str) -> bool {
         && !url.chars().any(char::is_control)
 }
 
-fn profile_path() -> Option<PathBuf> {
+pub(crate) fn profile_path() -> Option<PathBuf> {
     let path = match env::var_os("COEUR_BROWSER_PROFILE") {
         Some(path) => PathBuf::from(path),
         None => PathBuf::from(env::var_os("LOCALAPPDATA")?).join("CoeurBrowser"),
@@ -62,6 +62,7 @@ fn run(args: MainArgs, sandbox: *mut u8) -> i32 {
     let Some(path) = profile.to_str() else {
         return 1;
     };
+    storage::erase_pending(&profile);
     let settings = Settings {
         no_sandbox: 0,
         command_line_args_disabled: 1,
@@ -79,6 +80,7 @@ fn run(args: MainArgs, sandbox: *mut u8) -> i32 {
     // malformed snapshot must never be overwritten by a fallback session.
     let outcome = run_session(&profile, &url);
     cef::shutdown();
+    storage::erase_pending(&profile);
     if let Err(failure) = outcome {
         storage::report_failure(matches!(failure, Failure::Window));
         return 1;

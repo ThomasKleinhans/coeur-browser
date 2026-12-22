@@ -1,6 +1,7 @@
 //! Windows profile protection, called on startup and after the CEF loop exits,
 //! and the few shell calls that downloads need.
 use std::{
+    fs, io,
     os::windows::process::CommandExt,
     path::{Path, PathBuf},
     process::Command,
@@ -78,6 +79,37 @@ fn transform(bytes: &[u8], protect: bool) -> Result<Vec<u8>, String> {
     Ok(result)
 }
 
+const ERASE_MARK: &str = "erase.pending";
+const BROWSING_DATA: &str = "Default";
+
+/// Asks for the site data to be removed once Chromium has released it.
+pub fn request_erase(profile: &Path) -> io::Result<()> {
+    fs::write(profile.join(ERASE_MARK), b"")
+}
+
+/// Removes Chromium's data folder when an erase was requested. Call it before
+/// CEF starts and after it stops. The rename fails while another process uses
+/// the folder, so a running browser never loses files under its feet.
+pub fn erase_pending(profile: &Path) {
+    let mark = profile.join(ERASE_MARK);
+    if !mark.is_file() {
+        return;
+    }
+    let data = profile.join(BROWSING_DATA);
+    let doomed = profile.join("Default.erasing");
+    // A link would lead outside the profile. Leave it alone.
+    let folder = |path: &Path| fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_dir());
+    if folder(&doomed) && fs::remove_dir_all(&doomed).is_err() {
+        return;
+    }
+    if folder(&data)
+        && (fs::rename(&data, &doomed).is_err() || fs::remove_dir_all(&doomed).is_err())
+    {
+        return;
+    }
+    let _ = fs::remove_file(mark);
+}
+
 /// The user's Downloads folder, wherever Windows says it is.
 pub fn downloads_folder() -> Option<PathBuf> {
     // The integration build must never write to the real folder.
@@ -140,5 +172,35 @@ pub fn report_failure(window_failed: bool) {
             w!("Coeur Browser — Startup or shutdown error"),
             MB_OK | MB_ICONERROR,
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn erase_waits_for_the_folder_and_spares_everything_else() {
+        let root = std::env::temp_dir().join(format!("coeur-erase-{}", std::process::id()));
+        let data = root.join(BROWSING_DATA);
+        fs::create_dir_all(data.join("Network")).unwrap();
+        fs::write(root.join("tabs.dat"), b"session").unwrap();
+        fs::write(data.join("Network/Cookies"), b"cookie").unwrap();
+        erase_pending(&root);
+        assert!(data.is_dir(), "nothing was requested");
+        request_erase(&root).unwrap();
+        let open = fs::File::open(data.join("Network/Cookies")).unwrap();
+        erase_pending(&root);
+        assert!(data.join("Network/Cookies").is_file(), "still in use");
+        assert!(root.join(ERASE_MARK).is_file(), "the request is kept");
+        drop(open);
+        erase_pending(&root);
+        let mut left: Vec<_> = fs::read_dir(&root)
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        left.sort();
+        assert_eq!(left, ["tabs.dat"]);
+        fs::remove_dir_all(&root).unwrap();
     }
 }

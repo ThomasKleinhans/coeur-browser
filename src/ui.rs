@@ -2,6 +2,9 @@
 mod bench;
 #[cfg(feature = "tab-smoke")]
 mod downloads_check;
+mod privacy;
+#[cfg(feature = "tab-smoke")]
+mod privacy_check;
 mod resources;
 #[cfg(feature = "tab-smoke")]
 mod smoke;
@@ -10,7 +13,7 @@ mod wake;
 mod wake_check;
 use crate::{
     controls::{Controls, PageState, TabItem, site},
-    core::{self, Command, Download, Downloads, Id, Progress, Session},
+    core::{self, Answer, Command, Download, Downloads, Id, Progress, Session},
     engine::{self, Event},
 };
 use cef::*;
@@ -199,6 +202,18 @@ struct Live {
     forward: bool,
     notice: String,
     restore: Option<wake::Restore>,
+    request: Option<Request>,
+}
+
+/// A question the page is waiting on.
+struct Request {
+    id: u64,
+    origin: String,
+    own: bool,
+    wanted: Vec<core::Permission>,
+    question: String,
+    /// When the question last came into view.
+    shown: std::time::Instant,
 }
 
 struct Shell {
@@ -216,6 +231,7 @@ struct Shell {
     discard_downloads: bool,
     /// Tab whose close request was held back because it is downloading.
     closing_source: Option<Id>,
+    confirm_erase: bool,
     retiring: HashSet<Id>,
     pending_selection: Option<Id>,
     shutdown_request: Option<Id>,
@@ -261,6 +277,7 @@ impl Shell {
                             forward: false,
                             notice: String::new(),
                             restore,
+                            request: None,
                         },
                     );
                 } else {
@@ -325,6 +342,10 @@ impl Shell {
                 loading: page.is_some_and(|p| p.loading),
                 back: page.is_some_and(|p| p.back),
                 forward: page.is_some_and(|p| p.forward),
+                question: page
+                    .and_then(|p| p.request.as_ref())
+                    .map(|r| r.question.as_str()),
+                confirm_erase: self.confirm_erase,
             },
             &self.session,
         );
@@ -459,6 +480,21 @@ impl Shell {
                 }
             }
             Message::Browser(id, Event::Download(item)) => self.download(id, item),
+            Message::Browser(
+                id,
+                Event::Permission {
+                    request,
+                    origin,
+                    own,
+                    wanted,
+                },
+            ) => self.permission_asked(id, request, origin, own, wanted),
+            Message::Browser(id, Event::PermissionGone) => {
+                if let Some(page) = self.live.get_mut(&id) {
+                    page.request = None;
+                    self.paint();
+                }
+            }
             Message::Browser(id, Event::Position(message, position)) => {
                 self.position_measured(id, message, position);
             }
@@ -528,6 +564,7 @@ impl Shell {
 
     fn detach(&mut self, id: Id) {
         self.stop_downloads(id);
+        self.drop_request(id);
         if let Some(page) = self.live.remove(&id) {
             self.retiring.insert(id);
             self.controls
@@ -541,6 +578,7 @@ impl Shell {
         if !matches!(cmd, AllowSleep | Sleep) {
             self.resources.confirm = None;
         }
+        let confirm_erase = std::mem::take(&mut self.confirm_erase);
         let id = self.session.active;
         let browser = self.live.get(&id).and_then(|page| page.view.browser());
         match cmd {
@@ -570,6 +608,10 @@ impl Shell {
                     self.paint();
                 }
             }
+            Permission(answer) => self.answer_permission(answer),
+            ResetSite => self.reset_site(),
+            EraseHistory => self.erase_history(),
+            EraseData => self.erase_data(confirm_erase),
             ClearDownloads => {
                 self.downloads.clear_finished();
                 self.paint();
@@ -793,6 +835,9 @@ impl Shell {
     }
 
     fn receive(&mut self, id: Id, ev: Event) {
+        if matches!(ev, Event::Document | Event::Crashed) {
+            self.drop_request(id);
+        }
         let Some(page) = self.live.get_mut(&id) else {
             return;
         };
@@ -878,6 +923,7 @@ pub fn open(session: Session, start: &str) -> bool {
         sources: HashMap::new(),
         discard_downloads: false,
         closing_source: None,
+        confirm_erase: false,
         retiring: HashSet::new(),
         pending_selection: None,
         shutdown_request: None,
@@ -895,6 +941,7 @@ pub fn open(session: Session, start: &str) -> bool {
         smoke::start();
         wake_check::start();
         downloads_check::start();
+        privacy_check::start();
     }
     #[cfg(feature = "resource-bench")]
     if crate::is_fixture_url(start) {

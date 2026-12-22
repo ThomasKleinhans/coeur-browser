@@ -5,6 +5,8 @@
 - A tab that wakes after sleep returns to its reading position and keeps its back and forward history. Closing the browser keeps the position of sleeping tabs, not their history.
 - A tab can sleep again after you follow a link in it. Pages with typed text, and pages reached by submitting a form, still stay loaded.
 - Added downloads. Windows asks where to save each file, and the downloads list (Ctrl+J) shows progress, errors, cancel and show in folder. Closing a tab or the window during a download asks for confirmation.
+- Sites can ask for the camera, microphone, location, notifications or clipboard. The answer is remembered per site and can be reset in the settings.
+- Added **Erase history** and **Erase browsing data** to the settings.
 
 ## 0.0.5
 

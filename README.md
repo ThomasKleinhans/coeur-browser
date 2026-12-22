@@ -97,6 +97,20 @@ All workspaces share one Chromium profile and its site data.
 - **Ctrl+D** toggles the current page in favourites. Search with `favourites:`
   or `history:` to show only that section. **Ctrl+Shift+B** toggles the sidebar.
 
+### Site permissions and browsing data
+
+When a site asks for the camera, microphone, location, notifications or
+clipboard, the question appears above the page. **Allow** and **Block** are
+remembered for that site. **Not now** refuses once. Screen sharing and every
+other request are refused.
+
+The settings (**Ctrl+comma**) show the answers for the current site and
+**Reset site permissions**. **Erase history** clears visited pages and recently
+closed tabs. **Erase browsing data** also signs you out of sites and removes
+permissions, cookies and the cache. Quit the browser afterwards to remove the
+remaining site data. Open tabs, favourites, workspaces and downloaded files
+stay. See the [decision and its limits](docs/adr/0008-site-permissions-and-erasure.md).
+
 ### Downloads
 
 Windows asks for a name and a folder before each file is saved. The arrow at the

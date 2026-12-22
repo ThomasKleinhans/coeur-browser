@@ -6,13 +6,14 @@ use std::{
 use cef::*;
 
 use crate::{
-    core::{Command, Theme},
+    core::{Answer, Command, Theme},
     ui::command,
 };
 mod address;
 mod art;
 mod design;
 mod downloads;
+mod privacy;
 mod productivity;
 mod tabs;
 mod text_mask;
@@ -20,6 +21,7 @@ use address::Address;
 use art::{Caption, Fills, Glyph, Icon};
 use design::*;
 use downloads::{DownloadList, Target};
+use privacy::{PermissionBar, PrivacySettings};
 use productivity::Productivity;
 use tabs::{RowChrome, Shape, Tabs, Tiles};
 
@@ -34,6 +36,8 @@ pub struct PageState<'a> {
     pub loading: bool,
     pub back: bool,
     pub forward: bool,
+    pub question: Option<&'a str>,
+    pub confirm_erase: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -73,6 +77,10 @@ enum Action {
     Menu,
     Downloads,
     ClearDownloads,
+    Permission(Answer),
+    ResetSite,
+    EraseHistory,
+    EraseData,
 }
 
 impl Action {
@@ -113,6 +121,10 @@ impl Action {
             Self::Menu => Command::Menu,
             Self::Downloads => Command::Downloads,
             Self::ClearDownloads => Command::ClearDownloads,
+            Self::Permission(answer) => Command::Permission(answer),
+            Self::ResetSite => Command::ResetSite,
+            Self::EraseHistory => Command::EraseHistory,
+            Self::EraseData => Command::EraseData,
         });
     }
 }
@@ -363,6 +375,8 @@ pub struct Controls {
     tabs: Tabs,
     productivity: Productivity,
     downloads: DownloadList,
+    permission: PermissionBar,
+    privacy: PrivacySettings,
     favorite: LabelButton,
     favorite_state: Cell<Option<bool>>,
     menu_button: LabelButton,
@@ -602,6 +616,8 @@ impl Controls {
         let loading = Rc::new(Cell::new(false));
         let productivity = Productivity::install()?;
         let downloads = DownloadList::install()?;
+        let permission = PermissionBar::install()?;
+        let privacy = PrivacySettings::install()?;
         let navigation = [
             Navigation::install(false, &loading)?,
             Navigation::install(true, &loading)?,
@@ -683,6 +699,7 @@ impl Controls {
         add_panel(&settings_panel, &settings);
         add_button(&settings_panel, &resource_summary);
         add_panel(&settings_panel, &sleep_actions);
+        add_panel(&settings_panel, &privacy.panel);
         settings_panel.set_visible(0);
         let status = readout("Page status")?;
         status.set_visible(0);
@@ -699,6 +716,7 @@ impl Controls {
         add_panel(&body, &settings_panel);
         add_panel(&body, &productivity.palette);
         add_panel(&body, &downloads.panel);
+        add_panel(&body, &permission.panel);
         add_flex(&body, &body_layout, &frame);
         add_button(&body, &status);
         let (column, column_layout) = stack(false, edges(0, 0, 0, 0), 0, AxisAlignment::STRETCH)?;
@@ -749,6 +767,8 @@ impl Controls {
             tabs,
             productivity,
             downloads,
+            permission,
+            privacy,
             favorite,
             favorite_state: Cell::new(None),
             menu_button,
@@ -797,6 +817,8 @@ impl Controls {
         self.tabs.theme(&colors);
         self.productivity.theme(&colors);
         self.downloads.theme(&colors);
+        self.permission.theme(&colors);
+        self.privacy.theme(&colors);
         set_icon(
             &self.menu_button,
             Icon::Extensions,
@@ -986,6 +1008,11 @@ impl Controls {
             button.set_tooltip_text(Some(&CefString::from(name)));
         }
 
+        self.permission.update(page.question);
+        if self.settings.is_visible() != 0 {
+            self.privacy
+                .update(&session.site_summary(&tab.url), page.confirm_erase);
+        }
         self.status.set_visible(i32::from(!page.status.is_empty()));
         if CefString::from(&self.status.text()).to_string() != page.status {
             self.status.set_text(Some(&CefString::from(page.status)));
