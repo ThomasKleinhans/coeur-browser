@@ -9,6 +9,9 @@ mod ui;
 use cef::{CefString, LogSeverity, MainArgs, Settings, sys};
 use std::{env, ffi::c_void, path::PathBuf};
 
+/// Chooses the display of the window. No dialog may open elsewhere then.
+pub(crate) const SCREEN: &str = "COEUR_BROWSER_SCREEN";
+
 fn is_fixture_url(url: &str) -> bool {
     let Some((port, _)) = url
         .strip_prefix("http://127.0.0.1:")
@@ -89,7 +92,9 @@ fn run(args: MainArgs, sandbox: *mut u8) -> i32 {
     cef::shutdown();
     storage::erase_pending(&profile);
     if let Err(failure) = outcome {
-        storage::report_failure(matches!(failure, Failure::Window));
+        if env::var_os(SCREEN).is_none() {
+            storage::report_failure(matches!(failure, Failure::Window));
+        }
         return 1;
     }
     0

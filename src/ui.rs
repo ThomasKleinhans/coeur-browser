@@ -137,9 +137,25 @@ fn centered_window(area: Rect) -> Rect {
     }
 }
 
-fn startup_bounds() -> Rect {
+/// Physical point of the display that `COEUR_BROWSER_SCREEN=x,y` selects. The
+/// checks use it to stay away from the display somebody is working on.
+fn chosen_point(value: &str) -> Option<Point> {
+    let (x, y) = value.split_once(',')?;
+    Some(Point {
+        x: x.trim().parse().ok()?,
+        y: y.trim().parse().ok()?,
+    })
+}
+
+/// None when a display was asked for but cannot be used.
+fn startup_bounds() -> Option<Rect> {
     use windows_sys::Win32::{Foundation::POINT, UI::WindowsAndMessaging::GetPhysicalCursorPos};
 
+    if let Some(value) = std::env::var_os(crate::SCREEN) {
+        let point = value.to_str().and_then(chosen_point)?;
+        let display = display_get_nearest_point(Some(&point), 1)?;
+        return Some(centered_window(display.work_area()));
+    }
     let mut cursor = POINT::default();
     // SAFETY: cursor is writable for the one POINT returned by User32.
     let available = unsafe { GetPhysicalCursorPos(&mut cursor) } != 0;
@@ -155,13 +171,13 @@ fn startup_bounds() -> Rect {
         })
         .flatten()
         .or_else(display_get_primary);
-    display.map_or_else(Rect::default, |display| {
+    Some(display.map_or_else(Rect::default, |display| {
         centered_window(display.work_area())
-    })
+    }))
 }
 
 wrap_window_delegate! {
-    struct FrameDelegate {}
+    struct FrameDelegate { bounds: Rect }
     impl ViewDelegate {
         fn preferred_size(&self, _view: Option<&mut View>) -> Size {
             WINDOW_SIZE
@@ -172,7 +188,7 @@ wrap_window_delegate! {
     }
     impl PanelDelegate {}
     impl WindowDelegate {
-        fn initial_bounds(&self, _window: Option<&mut Window>) -> Rect { startup_bounds() }
+        fn initial_bounds(&self, _window: Option<&mut Window>) -> Rect { self.bounds.clone() }
         fn is_frameless(&self, _window: Option<&mut Window>) -> i32 { 1 }
         fn on_window_bounds_changed(&self, _window: Option<&mut Window>, _bounds: Option<&Rect>) {
             post(Message::WindowGeometry);
@@ -958,7 +974,10 @@ impl Shell {
 }
 
 pub fn open(session: Session, start: &str) -> bool {
-    let Some(window) = window_create_top_level(Some(&mut FrameDelegate::new())) else {
+    let Some(bounds) = startup_bounds() else {
+        return false;
+    };
+    let Some(window) = window_create_top_level(Some(&mut FrameDelegate::new(bounds))) else {
         return false;
     };
     let Some(controls) = Controls::install(&window) else {
@@ -1042,6 +1061,15 @@ mod tests {
             (900, -100, 960, 700)
         );
         assert_eq!(centered_window(Rect::default()).width, 0);
+    }
+
+    #[test]
+    fn a_chosen_display_needs_two_coordinates() {
+        let point = chosen_point("-960, 700").unwrap();
+        assert_eq!((point.x, point.y), (-960, 700));
+        for bad in ["", "1", "1,", "a,b", "1,2,3"] {
+            assert!(chosen_point(bad).is_none(), "{bad:?}");
+        }
     }
 
     #[test]

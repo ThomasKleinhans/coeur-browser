@@ -9,6 +9,14 @@ visible, and close other copies of the build first.
 $exe = (Resolve-Path .\target\release\coeur_browser.exe).Path
 ```
 
+To keep the test window away from the display you are working on, give a
+physical point of another display. The window opens there directly, and an
+invalid value opens no window at all:
+
+```powershell
+$env:COEUR_BROWSER_SCREEN = '-960,700'
+```
+
 ## Smoke test and startup benchmark
 
 ```powershell
