@@ -1,8 +1,13 @@
-# Coeur Browser
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/brand/coeur-logo-on-dark.svg">
+    <img alt="Coeur Browser" src="assets/brand/coeur-logo-on-light.svg" width="280">
+  </picture>
+</h1>
 
 [![CI](https://github.com/ThomasKleinhans/coeur-browser/actions/workflows/ci.yml/badge.svg)](https://github.com/ThomasKleinhans/coeur-browser/actions/workflows/ci.yml)
 
-A Windows 11 x86-64 browser prototype built with Rust and Chromium Embedded Framework (CEF). It aims for low memory and CPU use, with a native shell for tabs, workspaces, optional tab sleep and resource use. See the [changelog](CHANGELOG.md), [tab architecture decision](docs/adr/0002-tabs.md), and [resource manager decision](docs/adr/0003-resources.md).
+A Windows 11 x86-64 browser prototype built with Rust and Chromium Embedded Framework (CEF). It aims for low memory and CPU use, with a native shell for tabs, workspaces, automatic tab sleep and resource use. See the [changelog](CHANGELOG.md), [tab architecture decision](docs/adr/0002-tabs.md), and [automatic sleep decision](docs/adr/0014-automatic-sleep.md).
 
 This is an early, unsigned development build without automatic updates. Do not use it for sensitive accounts. See the [security review](docs/adr/0012-defensive-review.md).
 
@@ -20,7 +25,7 @@ rustup component add rustfmt clippy
 .\target\release\coeur_browser.exe
 ```
 
-The script obtains the pinned Windows x64 CEF SDK, verifies its SHA-256 digest, and builds with the Cargo lockfile. It puts the renamed CEF bootstrap, `coeur_browser.dll`, the CEF runtime DLLs, resources, locales, and CEF license and credits in `target/release`. Keep the staged files together when moving or comparing builds. Keep a complete copy of the previous staging directory if you need to roll back. The dot-sourced command sets up the import-library path for Cargo commands in the current shell. The build pairs cef-rs `158.1.1+158.0.7` with CEF `158.0.7` and Chromium `158.0.8127.108`. [cef-rs](https://github.com/tauri-apps/cef-rs/tree/6c4b3df07387a600a2dc77e0a8cf2f4c87cdcb46) · [CEF Automated Builds](https://cef-builds.spotifycdn.com/index.html)
+The script obtains the pinned Windows x64 CEF SDK, verifies its SHA-256 digest, and builds with the Cargo lockfile. It puts the CEF bootstrap with the name and icon of Coeur, `coeur_browser.dll`, the CEF runtime DLLs, resources, locales, and CEF license and credits in `target/release`. Keep the staged files together when moving or comparing builds. Keep a complete copy of the previous staging directory if you need to roll back. The dot-sourced command sets up the import-library path for Cargo commands in the current shell. The build pairs cef-rs `158.1.1+158.0.7` with CEF `158.0.7` and Chromium `158.0.8127.108`. [cef-rs](https://github.com/tauri-apps/cef-rs/tree/6c4b3df07387a600a2dc77e0a8cf2f4c87cdcb46) · [CEF Automated Builds](https://cef-builds.spotifycdn.com/index.html)
 
 ```powershell
 cargo fmt --all -- --check
@@ -64,7 +69,7 @@ $env:COEUR_BROWSER_SEARCH = 'https://www.google.com/search?q={query}'
 .\target\release\coeur_browser.exe
 ```
 
-The default profile is `%LOCALAPPDATA%\CoeurBrowser`. It holds Chromium's browsing data and the Windows user-protected `tabs.dat` snapshot. The snapshot contains tab IDs, order, titles, full URLs, sleep protection, and the active tab. Windows [DPAPI](https://learn.microsoft.com/en-us/windows/win32/api/dpapi/nf-dpapi-cryptprotectdata) protects the snapshot for the current user. Programs running under that account may still read it. Full URLs can include private terms and parameters. This protection applies only to the snapshot. If it cannot be restored, close the browser and move `tabs.dat` to a safe backup before starting fresh. A normal shutdown saves the session. The snapshot also holds workspace names and order, pinned tabs, favourites, up to 160 history entries and up to 32 recently closed tabs. A restart restores URLs and titles, and the reading position of tabs that were asleep. It does not restore back/forward history or form state.
+The default profile is `%LOCALAPPDATA%\CoeurBrowser`. It holds Chromium's browsing data and the Windows user-protected `tabs.dat` snapshot. The snapshot contains tab IDs, order, titles, full URLs, sleep protection, and the active tab. Windows [DPAPI](https://learn.microsoft.com/en-us/windows/win32/api/dpapi/nf-dpapi-cryptprotectdata) protects the snapshot for the current user. Programs running under that account may still read it. Full URLs can include private terms and parameters. This protection applies only to the snapshot. If it cannot be restored, close the browser and move `tabs.dat` to a safe backup before starting fresh. A normal shutdown saves the session. The snapshot also holds workspace names and order, pinned tabs, up to 2,000 favourites, up to 160 history entries and up to 32 recently closed tabs. A restart restores URLs and titles, and the reading position of tabs that were asleep. It does not restore back/forward history or form state.
 
 Set `COEUR_BROWSER_PROFILE` to another absolute path for a separate local profile. The QA harness also sets `COEUR_BROWSER_URL` to a loopback start page and supplies a fresh temporary profile.
 
@@ -73,7 +78,7 @@ Set `COEUR_BROWSER_PROFILE` to another absolute path for a separate local profil
 The sidebar holds the navigation buttons, up to four favourites as tiles, the
 tabs and the workspaces. The tab list scrolls. A tab shows its close button on
 hover or when selected. Right-click a tab to pin it, move it, add it to the
-favourites or let it sleep.
+favourites, put it to sleep or keep it awake.
 
 The address bar shows the site and the page title. Click it or press Ctrl+L to
 edit the full address, with suggestions below. The icon at its left opens the
@@ -86,6 +91,16 @@ of the page, which stays loaded behind them. Extensions are not supported.
 
 The dark theme is the default. The theme applies to Coeur only, sites keep their
 own colours. See the [design decision](docs/adr/0013-interface.md).
+
+### Favourites from another browser
+
+**Import…**, on the favourites page and in **Settings > General**, copies the
+favourites of Chrome, Edge, Brave, Vivaldi, Chromium, Opera, Firefox, Zen,
+LibreWolf or Waterfox, for the current Windows user. They keep the name of their
+folder. Pages you already have are skipped, so you can import again later.
+Nothing changes in the other browser. Firefox and the browsers based on it give
+their last daily copy, so a favourite added today can be missing. Passwords,
+history and cookies are not imported.
 
 ### Workspaces and command palette
 
@@ -140,8 +155,8 @@ transfer. Pause and resume are not available. See the [decision](docs/adr/0007-d
 ### Tab sleep and resource use
 
 - **Put to sleep**, in the menu of a tab, releases the memory of its page. The tab stays in the sidebar. Selecting it reloads the page at the same reading position, with its back and forward history. Save your work first: script state and form edits are lost. If the page shares its process with another tab, its history is lost too. See the [decision and its limits](docs/adr/0006-wake-restoration.md).
-- **Can sleep by itself** lets Coeur do it once, after you leave the tab. Navigating, coming back to the page or interacting with it withdraws that permission. Other tabs always stay loaded.
-- **Keep awake** prevents both, and is remembered after a restart. Pages reached by submitting a form, and pages that are loading, were typed in, use the camera or microphone, or show an error, are never put to sleep.
+- **Automatic sleep** does it for tabs you no longer use, when one of the limits in the settings is reached: 30 minutes without use, 2 GB for all of Coeur, or 12 loaded tabs. It is on by default. Coeur first asks the page whether a reload would lose something. A tab stays loaded when it plays sound or video, is in a call, downloads a file, holds text you typed or unsaved work, or belongs to a site that may send you notifications. The settings change each limit or turn it off. See the [decision and its limits](docs/adr/0014-automatic-sleep.md).
+- **Keep awake**, in the menu of a tab, prevents both, and is remembered after a restart. Pages reached by submitting a form, and pages that are loading, were typed in, use the camera or microphone, or show an error, are never put to sleep.
 - A sleeping tab has a faded badge. **Settings > Sleep and memory** shows the memory and processor use of all Coeur processes, the number of loaded and sleeping tabs, and the limits for automatic sleep.
 
 These environment variables replace the limits of the settings for one launch.

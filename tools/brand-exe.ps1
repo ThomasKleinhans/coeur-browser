@@ -104,7 +104,7 @@ public static class CoeurResources {
 $name = 'Coeur Browser'
 $number = $version[0..2] -join '.'
 $file = (Resolve-Path -LiteralPath $Exe).Path
-[CoeurResources]::Apply($file, "$root/assets/brand/coeur.ico", $version, @(
+$strings = @(
     'CompanyName', $name
     'FileDescription', $name
     'FileVersion', $number
@@ -113,4 +113,9 @@ $file = (Resolve-Path -LiteralPath $Exe).Path
     'OriginalFilename', 'coeur_browser.exe'
     'ProductName', $name
     'ProductVersion', $number
-))
+)
+# An antivirus can hold a program that was just copied.
+for ($try = 1; ; $try++) {
+    try { [CoeurResources]::Apply($file, "$root/assets/brand/coeur.ico", $version, $strings); break }
+    catch { if ($try -eq 10) { throw }; Start-Sleep -Milliseconds 300 }
+}

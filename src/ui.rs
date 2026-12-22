@@ -21,7 +21,7 @@ mod wake;
 #[cfg(feature = "tab-smoke")]
 mod wake_check;
 use crate::{
-    controls::{Controls, Open, Status, TabItem, site},
+    controls::{self, Controls, Open, Status, TabItem, site},
     core::{
         self, Answer, Command, Download, Downloads, Failure, FailureKind, Id, Popup, Progress,
         Session, TabAct,
@@ -802,6 +802,7 @@ pub fn open(session: Session, start: &str) -> bool {
         return false;
     };
     window.set_title(Some(&CefString::from("Coeur Browser")));
+    controls::set_window_icon(window.window_handle().0.cast());
     engine::set_blocking(session.blocking_off, &session.ads_allowed);
     controls.apply_theme(&window, &session, false);
     let shell = Shell {

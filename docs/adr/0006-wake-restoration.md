@@ -1,6 +1,6 @@
 # 0006 · Restoring a tab after sleep
 
-Adopted for v0.0.6. Replaces the "close the view and load the address again" part of the [resource manager decision](0003-resources.md). Sleep consent, protection and eviction rules stay the same.
+Adopted for v0.0.6. Replaces the "close the view and load the address again" part of the [resource manager decision](0003-resources.md). Protection and eviction rules stay the same. Consent is superseded by [0014](0014-automatic-sleep.md).
 
 ## What CEF allows
 

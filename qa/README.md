@@ -62,6 +62,19 @@ try {
 Requires Python 3.11 or later. Checks position, history, session storage and
 submitted forms after sleep, then the position after a restart.
 
+## Automatic sleep
+
+Build with `tab-smoke` as above, then:
+
+```powershell
+python qa/sleep-check.py --exe $exe
+python qa/sleep-check.py --exe $exe --stress 3
+```
+
+Opens pages that lose nothing on reload and pages with something to lose, and
+checks which ones sleep. The second command puts 35 tabs to sleep and wakes them,
+several times, and counts the reloads that had to be asked twice.
+
 ## Downloads
 
 Build with `tab-smoke` as above, then:
