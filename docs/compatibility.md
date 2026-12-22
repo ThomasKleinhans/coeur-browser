@@ -1,6 +1,6 @@
 # Compatibility report
 
-State of the version after 0.0.5, with Chromium 158, on one Windows 11 PC on 22 December 2026. "Not tested" does not mean that it works.
+State of version 0.0.7, with Chromium 158, on one Windows 11 PC on 22 December 2026. "Not tested" does not mean that it works.
 
 ## Web features
 

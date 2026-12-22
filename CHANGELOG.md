@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.0.7
 
 - New interface for every panel, page and question, in dark and light themes. A **⋯** menu replaces the extensions button.
 - The tab list scrolls instead of being split into pages. Right-click a tab for its actions.
@@ -13,12 +13,12 @@
 - A tab that wakes after sleep returns to its reading position and keeps its back and forward history. Closing the browser keeps the position of sleeping tabs, not their history.
 - A tab can sleep again after you follow a link in it. Pages with typed text, and pages reached by submitting a form, still stay loaded.
 - Added downloads. Windows asks where to save each file, and the downloads list (Ctrl+J) shows progress, errors, cancel and show in folder. Closing a tab or the window during a download asks for confirmation.
-- Sites can ask for the camera, microphone, location, notifications or clipboard. The answer is remembered per site and can be reset in the settings.
-- Added **Erase history** and **Erase browsing data** to the settings.
-- Requests to known ad and tracker addresses are blocked, with EasyList and EasyPrivacy. The settings show the count, allow ads on a site or turn blocking off.
+- Sites can ask for the camera, microphone, location, notifications or clipboard. The answer is remembered per site and can be changed in its panel or in the settings.
+- The settings can erase the history, or all browsing data.
+- Requests to known ad and tracker addresses are blocked, with EasyList and EasyPrivacy. The panel of a site shows the count and can allow ads there. The settings turn blocking off.
 - Added printing with the Windows dialog (Ctrl+P).
 - Added private tabs (Ctrl+Shift+N). They keep cookies and site data in memory, apart from other tabs, and are not recorded or restored.
-- Chromium no longer contacts Google by itself, nor keeps its own list of visited addresses. Use **Erase browsing data** once to remove what earlier versions left.
+- Chromium no longer contacts Google by itself, nor keeps its own list of visited addresses. Erase all browsing data once to remove what earlier versions left.
 
 ## 0.0.5
 
