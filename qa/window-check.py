@@ -125,6 +125,15 @@ def check_places(handle):
     return max(drag, key=lambda span: span[1] - span[0])
 
 
+def empty_place(handle):
+    """A point of the screen in the widest part that moves the window."""
+    runs = [span for span in spans(handle, 20) if span[0] == CAPTION]
+    _, start, end = max(runs, key=lambda span: span[2] - span[1])
+    area = display(handle).monitor
+    left, top, *_ = bounds(handle)
+    return max(left, area.left) + (start + end) // 2, max(top, area.top) + 20
+
+
 def double_click(handle, x, y):
     user.PostMessageW(handle, NCLBUTTONDBLCLK, CAPTION, place(x, y))
 
@@ -172,18 +181,21 @@ def check_mouse(handle, span, idle):
         assert user.WindowFromPoint(W.POINT(*grip)) == handle, "another window is in front"
         drag(grip, (grip[0] - 120, grip[1] + 60), area)
         moved = bounds(handle)
-        assert moved == (left - 120, top + 60, right - 120, bottom + 60), f"moved to {moved}"
+        # Windows starts the move after a few pixels.
+        shift = moved[0] - left, moved[1] - top
+        assert abs(shift[0] + 120) <= 12 and abs(shift[1] - 60) <= 12, f"moved by {shift}"
+        assert (moved[2] - moved[0], moved[3] - moved[1]) == (right - left, bottom - top), "resized"
         print("PASS drag moves the window and keeps its size")
 
         grip = (grip[0] - 120, grip[1] + 60)
         drag(grip, (grip[0], area.top), area)
         assert user.IsZoomed(handle), "the top edge did not maximize the window"
         print("PASS the top edge maximizes")
-        grip = (grip[0], area.top + 20)
+        grip = empty_place(handle)
         drag(grip, (grip[0], grip[1] + 200), area)
         assert not user.IsZoomed(handle), "a maximized window did not come loose"
         print("PASS dragging a maximized window restores it")
-        grip = (grip[0], grip[1] + 200)
+        grip = empty_place(handle)
         drag(grip, (area.left, grip[1]), area)
         x0, y0, x1, y1 = bounds(handle)
         half = (area.right - area.left) / 2
