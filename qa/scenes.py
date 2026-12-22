@@ -7,6 +7,7 @@ COEUR_BROWSER_SCREEN and is captured without coming to the front.
 import argparse
 import ctypes as C
 import http.server
+import json
 import os
 import re
 import shutil
@@ -24,6 +25,12 @@ PAGE = b"""<!doctype html><title>Browser fixture</title>
 <h1>Browser fixture</h1><p>This fixture is a short page served from this PC.
 A fixture has nothing to load.</p>
 <script>if (location.search == "?ask") navigator.geolocation.getCurrentPosition(() => {});</script>"""
+
+IMPORTED = {"roots": {"bookmark_bar": {"children": [
+    {"name": "Rust standard library", "url": "https://doc.rust-lang.org/std/"},
+    {"name": "Travel", "children": [
+        {"name": f"Hiking trail {index}", "url": f"https://trails.example/{index}"} for index in range(90)]},
+]}}}
 
 user, gdi = C.WinDLL("user32"), C.WinDLL("gdi32")
 user.SetProcessDpiAwarenessContext(C.c_void_p(-4))
@@ -88,8 +95,14 @@ def main():
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     profile = Path(tempfile.mkdtemp(prefix="coeur-scenes-"))
+    favourites = profile / "other/Google/Chrome/User Data/Default/Bookmarks"
+    favourites.parent.mkdir(parents=True)
+    favourites.write_text(json.dumps(IMPORTED), encoding="utf-8")
     env = dict(
         os.environ,
+        # The browser looks there for the favourites of other browsers.
+        LOCALAPPDATA=str(profile / "other"),
+        APPDATA=str(profile / "other"),
         COEUR_BROWSER_TAB_SMOKE="scenes",
         COEUR_BROWSER_PROFILE=str(profile),
         COEUR_BROWSER_URL=f"http://127.0.0.1:{server.server_port}/start",
@@ -114,7 +127,7 @@ def main():
         server.shutdown()
         shutil.rmtree(profile, ignore_errors=True)
     print(f"{len(done)} views captured, exit code {code}")
-    raise SystemExit(0 if len(done) == 52 and code == 0 else 1)
+    raise SystemExit(0 if len(done) == 56 and code == 0 else 1)
 
 
 if __name__ == "__main__":

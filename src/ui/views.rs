@@ -162,6 +162,7 @@ impl Shell {
                 self.open.tint = workspace.tint();
             }
             Popup::Erase => self.open.erase_all = true,
+            Popup::Import => self.open.sources = crate::import::sources(),
             _ => {}
         }
         self.open.popup = Some(popup);
@@ -354,6 +355,7 @@ impl Shell {
             ToggleTheme => self.session.theme = self.session.theme.toggled(),
             ToggleSidebar => self.session.compact = !self.session.compact,
             DeleteFavorite(url) => self.session.favorites.retain(|page| page.url != url),
+            Import(index) => self.import(index),
             ToggleTile(url) => self.session.toggle_tile(&url),
             DeleteVisit(url) => self.session.history.retain(|page| page.url != url),
             DeleteClosed(tab) => self.session.forget_closed(tab),
@@ -503,6 +505,35 @@ impl Shell {
                 }
             }
             TabAct::Close => self.close_tab(id),
+        }
+    }
+
+    fn import(&mut self, index: usize) {
+        let Some(source) = self.open.sources.get(index) else {
+            return;
+        };
+        let browser = source.browser;
+        let Some(found) = source.read() else {
+            self.say(format!("The favourites of {browser} could not be read."));
+            return;
+        };
+        let total = found.len();
+        let (added, left) = self.session.import_favorites(found);
+        let text = match (added, left, total) {
+            (_, _, 0) => format!("{browser} has no favourites to import."),
+            (0, 0, _) => format!("The favourites of {browser} are already here."),
+            (_, 0, _) => format!("Favourites imported from {browser}: {added}."),
+            _ => format!(
+                "Favourites imported from {browser}: {added}. Coeur is full, {left} were left out."
+            ),
+        };
+        let show = self.open.page != Some(Page::Favourites) && added > 0;
+        self.message(
+            text,
+            show.then_some(("Show", Command::OpenPage(Page::Favourites))),
+        );
+        if added > 0 && !self.save_now() {
+            self.say("The favourites were imported but could not be saved yet. They will be when you quit.");
         }
     }
 

@@ -5,7 +5,10 @@ pub const MAX_WORKSPACES: usize = 6;
 pub const TINTS: usize = 6;
 /// Favourites shown at the top of the sidebar.
 pub const MAX_TILES: usize = 4;
+/// Visited pages that are remembered.
 const MAX_ENTRIES: usize = 160;
+/// Enough for an import. The session file stays well below its size limit.
+const MAX_FAVOURITES: usize = 2000;
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct Workspace {
@@ -43,6 +46,17 @@ pub struct PageRecord {
     /// A favourite shown at the top of the sidebar.
     #[serde(default)]
     pub tile: bool,
+    /// Folder of an imported favourite, such as "Work / Rust".
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub folder: String,
+}
+
+/// A favourite of another browser.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Bookmark {
+    pub url: String,
+    pub title: String,
+    pub folder: String,
 }
 
 pub fn clean_label(input: &str, limit: usize) -> String {
@@ -236,10 +250,36 @@ impl Session {
                 title: tab.title.clone(),
                 time: 0,
                 tile: self.tiles().count() < MAX_TILES,
+                folder: String::new(),
             };
             self.favorites.insert(0, entry);
-            self.favorites.truncate(MAX_ENTRIES);
+            self.favorites.truncate(MAX_FAVOURITES);
         }
+    }
+
+    /// Adds favourites after the present ones, in their order. Returns how many
+    /// were added, and how many had no room. Pages already saved are skipped.
+    pub fn import_favorites(&mut self, found: Vec<Bookmark>) -> (usize, usize) {
+        let mut known: HashSet<String> = self.favorites.iter().map(|p| p.url.clone()).collect();
+        let (mut added, mut left) = (0, 0);
+        for page in found {
+            if !safe_url(&page.url) || !known.insert(page.url.clone()) {
+                continue;
+            }
+            if self.favorites.len() == MAX_FAVOURITES {
+                left += 1;
+                continue;
+            }
+            self.favorites.push(PageRecord {
+                url: page.url,
+                title: page.title,
+                time: 0,
+                tile: false,
+                folder: page.folder,
+            });
+            added += 1;
+        }
+        (added, left)
     }
 
     pub fn favorite(&self, url: &str) -> bool {
@@ -275,6 +315,7 @@ impl Session {
             title: tab.title.clone(),
             time: now(),
             tile: false,
+            folder: String::new(),
         };
         self.history.retain(|old| old.url != entry.url);
         self.history.insert(0, entry);
@@ -297,7 +338,7 @@ impl Session {
                 t.id > 0 && t.id < self.next_id && ids.contains(&t.workspace) && safe_url(&t.url)
             })
             && self.history.len() <= MAX_ENTRIES
-            && self.favorites.len() <= MAX_ENTRIES
+            && self.favorites.len() <= MAX_FAVOURITES
             && self.tiles().count() <= MAX_TILES
             && self.engine.valid()
             && self
@@ -396,6 +437,30 @@ mod tests {
         session.tiles_chosen = false;
         session.choose_tiles();
         assert_eq!(session.tiles().count(), MAX_TILES);
+        assert!(session.valid());
+    }
+
+    #[test]
+    fn an_import_adds_new_pages_once_and_stops_when_full() {
+        let page = |index: usize| Bookmark {
+            url: format!("https://example.org/{index}"),
+            title: String::new(),
+            folder: "Work".into(),
+        };
+        let mut session = Session::fresh("https://example.org/1");
+        session.toggle_favorite(session.active);
+        assert_eq!(
+            session.import_favorites(vec![page(1), page(2), page(2), page(3)]),
+            (2, 0)
+        );
+        let urls: Vec<_> = session.favorites.iter().map(|p| p.url.as_str()).collect();
+        assert_eq!(
+            urls[1..],
+            ["https://example.org/2", "https://example.org/3"]
+        );
+        assert_eq!(session.tiles().count(), 1);
+        let many = (0..MAX_FAVOURITES + 5).map(page).collect();
+        assert_eq!(session.import_favorites(many), (MAX_FAVOURITES - 3, 5));
         assert!(session.valid());
     }
 

@@ -16,7 +16,9 @@ pub use crate::policy::Limits;
 pub use clock::{Moment, now};
 pub use downloads::{Download, Downloads, Progress, file_name};
 pub use permissions::{Answer, Permission, SiteRule, origin, permission_question};
-pub use productivity::{MAX_TILES, MAX_WORKSPACES, PageRecord, TINTS, Workspace, clean_label};
+pub use productivity::{
+    Bookmark, MAX_TILES, MAX_WORKSPACES, PageRecord, TINTS, Workspace, clean_label,
+};
 pub use search::{Engine, Hit, HitKind, find, suggest};
 pub use view::{
     Choice, Failure, FailureKind, Field, Key, Page, Popup, Section, TabAct, Zoom, zoom_level,
@@ -86,6 +88,8 @@ pub enum Command {
     ToggleTheme,
     ToggleSidebar,
     DeleteFavorite(String),
+    /// Takes the favourites of another browser, by its place in the list.
+    Import(usize),
     ToggleTile(String),
     DeleteVisit(String),
     DeleteClosed(Id),

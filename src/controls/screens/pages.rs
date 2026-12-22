@@ -4,7 +4,7 @@ use super::*;
 use crate::core::{MAX_TILES, PageRecord, now};
 
 const ROW: i32 = 44;
-/// History lines shown at first, and added each time.
+/// History or favourites lines shown at first, and added each time.
 const BATCH: usize = 60;
 
 /// Left edge and width of a centered column.
@@ -68,7 +68,7 @@ pub(in super::super) fn favourites(status: &Status, w: i32, look: Look, measure:
         "Favourites",
         (Field::Favourites, "Search favourites"),
         &status.open.filter,
-        None,
+        Some(("Import…", Command::Show(Popup::Import))),
     );
     let shows = matcher(&status.open.filter);
     let room = status.session.tiles().count() < MAX_TILES;
@@ -82,7 +82,7 @@ pub(in super::super) fn favourites(status: &Status, w: i32, look: Look, measure:
         scene.paragraph(
             (x + 10, y, width - 20),
             20,
-            "No favourites yet. Press Ctrl+D on a page to add it.",
+            "No favourites yet. Press Ctrl+D on a page to add it, or import those of another browser.",
             Font::Body,
             look.muted,
         );
@@ -152,7 +152,37 @@ pub(in super::super) fn favourites(status: &Status, w: i32, look: Look, measure:
         "Up to four favourites stay at the top of the sidebar.",
         tiles,
     );
-    group(&mut y, "Others", "", others);
+    let total = others.len();
+    let shown = total.min(BATCH * (status.open.older + 1));
+    // Folders come in the order of their first favourite, the others first.
+    let mut folders: Vec<(&str, Vec<&PageRecord>)> = vec![("", Vec::new())];
+    for page in &others {
+        match folders.iter_mut().find(|(name, _)| *name == page.folder) {
+            Some((_, pages)) => pages.push(page),
+            None => folders.push((&page.folder, vec![page])),
+        }
+    }
+    let mut room = shown;
+    for (name, mut pages) in folders {
+        pages.truncate(room);
+        room -= pages.len();
+        group(
+            &mut y,
+            if name.is_empty() { "Others" } else { name },
+            "",
+            pages,
+        );
+    }
+    if shown < total {
+        scene.button(
+            (x + 10, y, 34),
+            &format!("Show more, {} left", total - shown),
+            Kind::Plain,
+            None,
+            Command::ShowOlder,
+        );
+        y += 34;
+    }
     Sheet {
         w,
         h: y + 24,
@@ -479,6 +509,7 @@ mod tests {
                 title: format!("Old page {index}"),
                 time: 0,
                 tile: false,
+                folder: String::new(),
             });
         }
         let look = looks()[0].page();

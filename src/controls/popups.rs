@@ -291,6 +291,7 @@ fn content(
         }
         Popup::Quit => centered(quit(status, look, measure), 190),
         Popup::Erase => centered(erase(status, look, measure), 130),
+        Popup::Import => centered(import(status, look, measure), 130),
     }
 }
 

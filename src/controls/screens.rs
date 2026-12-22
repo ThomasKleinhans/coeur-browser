@@ -14,7 +14,7 @@ mod pages;
 mod panels;
 mod settings;
 pub(super) use bars::{address_bar, footer, tiles};
-pub(super) use dialogs::{erase, find_bar, permission, quit, toast};
+pub(super) use dialogs::{erase, find_bar, import, permission, quit, toast};
 pub(super) use lists::{address, palette, results};
 pub(super) use pages::{failure, favourites, history, private_start};
 pub(super) use panels::{downloads, menu, site_panel, workspace};
@@ -53,7 +53,9 @@ pub(crate) struct Open {
     pub name: String,
     pub tint: usize,
     pub erase_all: bool,
-    /// How many times older history was asked for.
+    /// Browsers whose favourites can be imported.
+    pub sources: Vec<crate::import::Source>,
+    /// How many times more lines were asked for.
     pub older: usize,
     pub toast: Option<Toast>,
     pub find: Option<Search>,

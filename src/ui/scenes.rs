@@ -121,11 +121,16 @@ fn scene(index: usize, start: &str) -> Option<(&'static str, Vec<Command>)> {
         23 => ("compact", vec![ToggleSidebar]),
         24 => ("private", vec![ToggleSidebar, NewPrivate]),
         25 => ("private-start", vec![Dismiss]),
+        26 => ("import", vec![Show(Popup::Import)]),
+        27 => (
+            "imported",
+            vec![Show(Popup::Import), Import(0), OpenPage(Page::Favourites)],
+        ),
         _ => return None,
     })
 }
 
-const COUNT: usize = 26;
+const COUNT: usize = 28;
 
 /// All views, or those listed in COEUR_BROWSER_SCENES.
 fn wanted(index: usize) -> bool {

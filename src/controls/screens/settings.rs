@@ -234,6 +234,13 @@ fn general(rows: &mut Rows, status: &Status) {
         rows.y += 14;
     }
     rows.space();
+    rows.title("Favourites");
+    rows.row(
+        "Import from another browser",
+        "Chrome, Edge, Brave, Vivaldi, Opera, Firefox and Zen.",
+        Control::Button("Import…", Kind::Plain, Command::Show(Popup::Import)),
+    );
+    rows.space();
     rows.title("Downloads");
     rows.row(
         "Save location",

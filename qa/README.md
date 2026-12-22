@@ -135,7 +135,7 @@ Build with `tab-smoke` as above, then:
 python qa/scenes.py $exe target/scenes
 ```
 
-Requires `pillow`. Captures the 26 views in both themes, with made-up data. Look
+Requires `pillow`. Captures the 28 views in both themes, with made-up data. Look
 at the pictures: the check only fails when a view is missing.
 
 ## Sandbox

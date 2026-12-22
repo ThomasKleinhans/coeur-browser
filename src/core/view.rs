@@ -12,6 +12,7 @@ pub enum Popup {
     NewSpace,
     EditSpace(Id),
     Erase,
+    Import,
     Quit,
 }
 

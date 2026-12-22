@@ -181,6 +181,60 @@ pub(in super::super) fn erase(status: &Status, look: Look, measure: Measure) -> 
     }
 }
 
+pub(in super::super) fn import(status: &Status, look: Look, measure: Measure) -> Sheet {
+    const W: i32 = 480;
+    /// More profiles than this would not fit in the window.
+    const SHOWN: usize = 7;
+    let mut scene = Scene::new(look, measure);
+    scene.text(
+        area(22, 20, W - 44, 26),
+        "Import favourites",
+        Font::Dialog,
+        look.ink,
+    );
+    let sources = &status.open.sources;
+    let text = if sources.is_empty() {
+        "No favourites of Chrome, Edge, Brave, Vivaldi, Opera, Firefox or Zen were found for this Windows account."
+    } else {
+        "Copies the favourites into Coeur with their folders. The other browser does not change. Firefox and Zen give their last daily copy."
+    };
+    let mut y = 54;
+    y += scene.paragraph((22, y, W - 44), 20, text, Font::Body, look.muted);
+    y += 12;
+    for (index, source) in sources.iter().take(SHOWN).enumerate() {
+        scene.rule(22, y, W - 44);
+        let name = source.name();
+        let button = scene.button_width("Import", Kind::Plain);
+        scene.text(
+            area(22, y, W - 44 - button - 12, 50),
+            name.as_str(),
+            Font::Body,
+            look.ink,
+        );
+        scene.button(
+            (W - 22 - button, y + 8, 34),
+            "Import",
+            Kind::Plain,
+            None,
+            Command::Import(index),
+        );
+        if let Some(Item::Press(_, press)) = scene.items.last_mut() {
+            press.name = format!("Import from {name}");
+        }
+        y += 50;
+    }
+    y += 12;
+    scene.buttons_right(
+        (W - 22, y, 34),
+        vec![("Close", Kind::Plain, Command::Dismiss)],
+    );
+    Sheet {
+        w: W,
+        h: y + 34 + 22,
+        items: scene.items,
+    }
+}
+
 /// Position among the matches, such as "1 of 3".
 fn matches(search: &Search) -> String {
     match (search.text.is_empty(), search.count) {
@@ -277,6 +331,7 @@ mod tests {
                     permission(&status, look, &measure),
                     quit(&status, look, &measure),
                     erase(&status, look, &measure),
+                    import(&status, look, &measure),
                 ] {
                     assert_fits(&sheet.items, sheet.w, sheet.h);
                     let leaves = |command: &Command| {

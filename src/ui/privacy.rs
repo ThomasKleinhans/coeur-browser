@@ -126,7 +126,7 @@ impl Shell {
     }
 
     /// Erased entries must not come back after a crash.
-    fn save_now(&self) -> bool {
+    pub(super) fn save_now(&self) -> bool {
         crate::profile_path().is_some_and(|profile| self.session.save(&profile).is_ok())
     }
 }
