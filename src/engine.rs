@@ -9,12 +9,14 @@ use cef::*;
 mod blocking;
 mod downloads;
 mod permissions;
+mod quiet;
 use blocking::Filter;
 pub use blocking::{blocked_count, load_rules, set_blocking};
 use downloads::Transfers;
 pub use downloads::cancel_download;
 use permissions::Permissions;
 pub use permissions::{answer, forget_site};
+pub use quiet::{app, set_preferences};
 
 pub enum Event {
     Interaction,

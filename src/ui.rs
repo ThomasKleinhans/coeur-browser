@@ -448,8 +448,13 @@ impl Shell {
             }
             Message::WindowGeometry => self.paint(),
             Message::Startup => {
+                let quiet = engine::set_preferences();
                 self.window.layout();
                 self.show();
+                if !quiet {
+                    self.error = "Chromium may keep its own browsing history. Erase browsing data to remove it.".into();
+                    self.paint();
+                }
             }
             Message::Shutdown => {
                 // Closing would cancel transfers. The second request confirms.

@@ -98,6 +98,16 @@ python qa/private-check.py --exe $exe
 Compares what normal and private tabs can read, then searches the profile for
 traces after a normal exit and after the process is killed.
 
+## Requests made without a page
+
+Build with `tab-smoke` as above, then:
+
+```powershell
+python qa/network-check.py --exe $exe
+```
+
+Run it, and the private tab check, after each CEF update.
+
 ## Sandbox
 
 ```powershell

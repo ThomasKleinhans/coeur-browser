@@ -80,7 +80,8 @@ fn transform(bytes: &[u8], protect: bool) -> Result<Vec<u8>, String> {
 }
 
 const ERASE_MARK: &str = "erase.pending";
-const BROWSING_DATA: &str = "Default";
+/// Older versions let Chromium keep visited addresses in the second folder.
+const BROWSING_DATA: [&str; 2] = ["Default", "segmentation_platform"];
 
 /// Asks for the site data to be removed once Chromium has released it.
 pub fn request_erase(profile: &Path) -> io::Result<()> {
@@ -95,17 +96,19 @@ pub fn erase_pending(profile: &Path) {
     if !mark.is_file() {
         return;
     }
-    let data = profile.join(BROWSING_DATA);
-    let doomed = profile.join("Default.erasing");
     // A link would lead outside the profile. Leave it alone.
     let folder = |path: &Path| fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_dir());
-    if folder(&doomed) && fs::remove_dir_all(&doomed).is_err() {
-        return;
-    }
-    if folder(&data)
-        && (fs::rename(&data, &doomed).is_err() || fs::remove_dir_all(&doomed).is_err())
-    {
-        return;
+    for name in BROWSING_DATA {
+        let data = profile.join(name);
+        let doomed = profile.join(format!("{name}.erasing"));
+        if folder(&doomed) && fs::remove_dir_all(&doomed).is_err() {
+            return;
+        }
+        if folder(&data)
+            && (fs::rename(&data, &doomed).is_err() || fs::remove_dir_all(&doomed).is_err())
+        {
+            return;
+        }
     }
     let _ = fs::remove_file(mark);
 }
@@ -182,8 +185,9 @@ mod tests {
     #[test]
     fn erase_waits_for_the_folder_and_spares_everything_else() {
         let root = std::env::temp_dir().join(format!("coeur-erase-{}", std::process::id()));
-        let data = root.join(BROWSING_DATA);
+        let data = root.join(BROWSING_DATA[0]);
         fs::create_dir_all(data.join("Network")).unwrap();
+        fs::create_dir_all(root.join(BROWSING_DATA[1])).unwrap();
         fs::write(root.join("tabs.dat"), b"session").unwrap();
         fs::write(data.join("Network/Cookies"), b"cookie").unwrap();
         erase_pending(&root);

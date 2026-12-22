@@ -150,6 +150,9 @@ def main():
         assert {"normal-1", "normal-2"} <= set(found), f"the search finds no normal page: {found}"
         assert not any(name.startswith("private") for name in found), found
         print("PASS no trace in the profile after a normal exit")
+        own = {"History", "Top Sites", "ukm_db"} & set.union(*found.values())
+        assert not own, f"Chromium keeps its own record of normal pages: {own}"
+        print("PASS Chromium keeps no history of its own")
 
         finish(start(args.exe, "private-restart", profile, server), "private-restart", server, args.timeout)
         pages = [path for path in server.seen if path.startswith("/mark")]

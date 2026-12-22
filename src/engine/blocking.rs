@@ -160,6 +160,16 @@ wrap_resource_request_handler! {
             });
             ReturnValue::CANCEL
         }
+
+        // Links never start another program, inside frames included.
+        fn on_protocol_execution(
+            &self, _browser: Option<&mut Browser>, _frame: Option<&mut Frame>,
+            _request: Option<&mut Request>, allow: Option<&mut i32>,
+        ) {
+            if let Some(allow) = allow {
+                *allow = 0;
+            }
+        }
     }
 }
 

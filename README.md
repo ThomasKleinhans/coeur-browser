@@ -4,7 +4,7 @@
 
 A Windows 11 x86-64 browser prototype built with Rust and Chromium Embedded Framework (CEF). It aims for low memory and CPU use, with a native shell for tabs, workspaces, optional tab sleep and resource use. See the [changelog](CHANGELOG.md), [tab architecture decision](docs/adr/0002-tabs.md), and [resource manager decision](docs/adr/0003-resources.md).
 
-This is an early, unsigned development build. Do not use it for sensitive accounts.
+This is an early, unsigned development build without automatic updates. Do not use it for sensitive accounts. See the [security review](docs/adr/0012-defensive-review.md).
 
 ## Download
 

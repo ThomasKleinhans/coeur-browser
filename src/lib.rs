@@ -72,7 +72,13 @@ fn run(args: MainArgs, sandbox: *mut u8) -> i32 {
         cache_path: CefString::from(path),
         ..Default::default()
     };
-    if cef::initialize(Some(&args), Some(&settings), None, sandbox) == 0 {
+    if cef::initialize(
+        Some(&args),
+        Some(&settings),
+        Some(&mut engine::app()),
+        sandbox,
+    ) == 0
+    {
         return cef::get_exit_code();
     }
     drop(settings);
