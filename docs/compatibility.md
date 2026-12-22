@@ -1,6 +1,6 @@
 # Compatibility report
 
-State of version 0.0.7, with Chromium 158, on one Windows 11 PC on 22 December 2026. "Not tested" does not mean that it works.
+State of version 0.1.0, with Chromium 158, on one Windows 11 PC on 22 December 2026. "Not tested" does not mean that it works.
 
 ## Web features
 
@@ -29,7 +29,7 @@ State of version 0.0.7, with Chromium 158, on one Windows 11 PC on 22 December 2
 
 ## Public sites
 
-Opened once without an account and looked at. Nothing was signed in, accepted or sent.
+Opened once with version 0.0.7, without an account, and looked at. Version 0.1.0 has the same engine. Nothing was signed in, accepted or sent.
 
 | Site | Result |
 | --- | --- |

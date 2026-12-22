@@ -1,5 +1,7 @@
 # 0012 · Defensive review of v0.0.6
 
+Continued in the [final review of v0.1.0](0015-distribution.md).
+
 A review of what a page, a file or a stolen profile could obtain, and of what the browser sends on its own.
 
 ## Fixed during the review

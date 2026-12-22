@@ -9,18 +9,24 @@
 
 A Windows 11 x86-64 browser prototype built with Rust and Chromium Embedded Framework (CEF). It aims for low memory and CPU use, with a native shell for tabs, workspaces, automatic tab sleep and resource use. See the [changelog](CHANGELOG.md), [tab architecture decision](docs/adr/0002-tabs.md), and [automatic sleep decision](docs/adr/0014-automatic-sleep.md).
 
-This is an early, unsigned development build without automatic updates. Do not use it for sensitive accounts. See the [security review](docs/adr/0012-defensive-review.md).
+This is an experimental, unsigned alpha without automatic updates, and its engine can miss recent security fixes. Visit only sites you trust and do not use it for sensitive accounts. See the [security review and remaining risks](docs/adr/0015-distribution.md).
 
-## Download
+## Install, update and remove
 
-Get the Windows x64 zip from the [releases page](https://github.com/ThomasKleinhans/coeur-browser/releases), extract the whole folder and run `coeur_browser.exe`. The program is not signed yet, so Windows may show a warning at first launch.
+1. Get the Windows x64 zip from the [releases page](https://github.com/ThomasKleinhans/coeur-browser/releases). To check it, compare the result of `Get-FileHash <zip>` with the `.sha256` file.
+2. Extract the whole folder.
+3. Run `install.cmd`, then open Coeur Browser from the Start menu. No administrator rights are needed.
+
+The program is not signed yet, so Windows may show a warning. To use Coeur without installing it, run `coeur_browser.exe` from the extracted folder.
+
+To update, close Coeur and run `install.cmd` from the new version. To remove it, use **Settings > Apps > Installed apps** in Windows. Both keep your tabs, favourites and site data. To delete these too, remove the folder `%LOCALAPPDATA%\CoeurBrowser` afterwards.
 
 ## Build and run
 
-Install stable Rust with the `x86_64-pc-windows-msvc` toolchain, Visual Studio Build Tools with **Desktop development with C++** and a Windows SDK, and PowerShell 7. Use an x64 Developer PowerShell and run from the repository root. The first build needs internet access to crates.io and the CEF Automated Builds CDN.
+Install [rustup](https://rustup.rs), which obtains the pinned Rust version, Visual Studio Build Tools with **Desktop development with C++** and a Windows SDK, and PowerShell 7. Use an x64 Developer PowerShell and run from the repository root. The first build needs internet access to crates.io and the CEF Automated Builds CDN.
 
 ```powershell
-rustup component add rustfmt clippy
+rustup toolchain install
 . .\build.ps1
 .\target\release\coeur_browser.exe
 ```
@@ -36,7 +42,7 @@ cargo test --locked --workspace
 ## Demonstration
 
 1. Launch the release executable. A fresh profile opens `https://example.com/`.
-2. Press Ctrl+T to create a tab. Enter `https://www.iana.org/` and press Enter. Follow a link and use Back, Forward, and Reload. Try Stop during a load.
+2. Drag the empty part of the top bar to move the window, or double-click it to maximize. Press Ctrl+T to create a tab. Enter `https://www.iana.org/` and press Enter. Follow a link and use Back, Forward, and Reload. Try Stop during a load.
 3. Switch tabs with Ctrl+Tab. Close a tab with Ctrl+W and reopen it with Ctrl+Shift+T. When the tabs do not all fit in the sidebar, turn the wheel over the list.
 4. Close the window and relaunch with the same profile. The previously selected tab opens automatically. Select another restored tab to load its page. Close every tab until one remains, then close that last tab to exit. Relaunch to restore it.
 5. To check pointer and keyboard input, use Tab in a page, scroll, and resize the window. Run the smoke test for a bounded check that the observed browser process tree exits.
@@ -79,6 +85,8 @@ The sidebar holds the navigation buttons, up to four favourites as tiles, the
 tabs and the workspaces. The tab list scrolls. A tab shows its close button on
 hover or when selected. Right-click a tab to pin it, move it, add it to the
 favourites, put it to sleep or keep it awake.
+
+The empty parts of the top bar move the window, like a Windows title bar.
 
 The address bar shows the site and the page title. Click it or press Ctrl+L to
 edit the full address, with suggestions below. The icon at its left opens the
@@ -197,9 +205,9 @@ The Windows entry point uses CEF's matching sandbox-enabled bootstrap executable
 
 ## Contributing and releases
 
-Every push to `main` and every pull request is formatted, linted, tested, built and launched once on Windows by [GitHub Actions](.github/workflows/ci.yml). Pushing a version tag publishes a release with the Windows zip, its SHA-256 checksum and the changelog section.
+Every push to `main` and every pull request is formatted, linted, tested, built and launched once on Windows by [GitHub Actions](.github/workflows/ci.yml). The package is also installed, updated and removed there. Pushing a version tag publishes a release with the Windows zip, its SHA-256 checksum and the changelog section.
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) to propose a change or publish a version.
+See [CONTRIBUTING.md](CONTRIBUTING.md) to propose a change or publish a version, and [security updates](docs/security-updates.md) to keep the engine current. `.\tools\package.ps1` makes the zip and its checksum in `target/package`.
 
 ## License
 

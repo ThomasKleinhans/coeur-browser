@@ -17,6 +17,30 @@ invalid value opens no window at all:
 $env:COEUR_BROWSER_SCREEN = '-960,700'
 ```
 
+## Moving the window
+
+```powershell
+python qa/window-check.py --exe $exe
+python qa/window-check.py --exe $exe --mouse
+```
+
+Requires Python 3.11 or later. The first command checks where the top bar moves
+the window, where controls keep their clicks, and the double click. The second
+also drags the window with the real mouse for about three seconds: move,
+maximize, restore and snap. It waits until nobody has used the PC for a minute.
+
+## Package and setup
+
+```powershell
+.\tools\package.ps1
+.\qa\setup-check.ps1
+```
+
+Installs the zip in temporary folders, launches it, updates it, tries a damaged
+copy, then uninstalls it and checks that the data stays. It adds an entry to the
+installed apps of Windows for the duration of the check, and refuses to run when
+Coeur is installed.
+
 ## Smoke test and startup benchmark
 
 ```powershell

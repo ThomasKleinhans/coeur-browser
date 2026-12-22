@@ -28,6 +28,8 @@ cargo fmt --all -- --check
 cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
 cargo test --locked --workspace
 .\qa\sandbox.ps1
+.\tools\package.ps1
+.\qa\setup-check.ps1
 ```
 
 [CI](.github/workflows/ci.yml) runs the same checks on every pull request and every push to `main`. For changes to tabs, workspaces, windows or startup, also run the matching [Windows checks](qa/README.md): CI does not cover them. For performance changes, compare before and after with the [benchmarks](benchmarks/README.md).
@@ -40,14 +42,14 @@ If CI fails, read the failed step, fix the cause on the same branch and push aga
 - Never commit secrets, personal data, browsing profiles, build output, or recorded results and captures.
 - Never weaken the Chromium sandbox, site isolation or certificate checks.
 - Limit `unsafe` to the necessary boundaries and explain each use with a `SAFETY` comment.
-- New dependencies must have a license compatible with GPL-3.0. Update the CEF crate, SDK address, hash and bootstrap together.
+- New dependencies must have a license compatible with GPL-3.0. Update the CEF crate, SDK address, hash and bootstrap together, as described in [security updates](docs/security-updates.md).
 - The project is licensed under the [GPL version 3](LICENSE). Before sending a first contribution, open an issue so the terms for outside contributions can be agreed.
 
 ## Publish a release
 
 Merging a pull request does not publish a version. The maintainer decides when to release:
 
-1. On a branch, refresh the filter lists with `python tools/update-filters.py`, set `version` in `Cargo.toml`, run `cargo check` to update `Cargo.lock`, and rename `## Unreleased` to `## <version>` in `CHANGELOG.md`. Merge it through a pull request.
+1. Run `python tools/check-updates.py` and deal with what it reports. On a branch, refresh the filter lists with `python tools/update-filters.py`, set `version` in `Cargo.toml`, run `cargo check` to update `Cargo.lock`, and rename `## Unreleased` to `## <version>` in `CHANGELOG.md`. Merge it through a pull request.
 2. Wait for CI to pass on `main`, then push the matching tag:
 
    ```powershell
