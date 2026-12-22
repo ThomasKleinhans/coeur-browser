@@ -10,7 +10,7 @@ python tools/check-updates.py
 
 Compares the engine with Chrome and with the CEF builds, and looks up every Rust dependency in [OSV](https://osv.dev). Run it once a week and before each release. It changes nothing. Read the [Chrome release notes](https://chromereleases.googleblog.com) to know how serious the missing fixes are.
 
-CEF does not follow every Chrome version. Between two CEF branches, no build may hold the latest fixes. Until one exists, do not hand over a new copy, and tell the people who have one to use another browser for untrusted sites.
+CEF does not follow every Chrome version. Between two CEF branches, no build may hold the latest fixes. Until one exists, any version handed over must carry a clear warning in the README and its release notes. Tell the people who have a copy to use another browser for untrusted sites.
 
 | Severity | Aim |
 | --- | --- |

@@ -2,6 +2,8 @@
 
 ## 0.1.0
 
+**Security warning:** the engine, Chromium 158.0.8127.108, is missing the security fixes Chrome published in December 2026, several of them critical. No stable CEF build has all of them yet. Visit only sites you trust and do not use Coeur for banking, email or other sensitive accounts.
+
 - The window moves when you drag an empty part of the top bar. A double click maximizes or restores it, and it snaps to the edges of the screen like other windows.
 - `install.cmd`, in the zip, installs Coeur for the current Windows user without administrator rights, with a Start menu shortcut. It also updates an installed version. Uninstall from the Windows settings. Tabs, favourites and site data stay.
 - Unused tabs now go to sleep by themselves, which is on by default. Coeur first checks that a reload loses nothing: typed text, playing media, calls, downloads, unsaved work and sites that may notify you keep a tab awake. **Settings > Sleep and memory** has a switch and the limits, and **Keep awake** protects one tab. This replaces **Can sleep by itself**.
