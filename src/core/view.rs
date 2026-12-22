@@ -31,15 +31,17 @@ pub enum Section {
     Appearance,
     Privacy,
     Memory,
+    Assistants,
     Shortcuts,
 }
 
 impl Section {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::General,
         Self::Appearance,
         Self::Privacy,
         Self::Memory,
+        Self::Assistants,
         Self::Shortcuts,
     ];
 
@@ -49,6 +51,7 @@ impl Section {
             Self::Appearance => "Appearance",
             Self::Privacy => "Privacy",
             Self::Memory => "Sleep and memory",
+            Self::Assistants => "AI assistants",
             Self::Shortcuts => "Shortcuts",
         }
     }

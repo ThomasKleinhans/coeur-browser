@@ -40,7 +40,17 @@ function Test-Open([string]$Folder) {
         Where-Object { $_.Path -and $_.Path.StartsWith($start, [StringComparison]::OrdinalIgnoreCase) })
 }
 
+# The browser itself, without its other processes or those of AI assistants.
+function Test-Browser([string]$Folder) {
+    $start = $Folder.TrimEnd('\') + '\'
+    [bool](Get-CimInstance Win32_Process -Filter "Name='coeur_browser.exe'" |
+        Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith($start, [StringComparison]::OrdinalIgnoreCase) -and
+            $_.CommandLine -notmatch ' --(type=|assistant)' })
+}
+
 function Assert-Closed([string]$Folder) {
+    # The idle processes of AI assistants need a moment to end.
+    for ($i = 0; $i -lt 20 -and (Test-Open $Folder); $i++) { Start-Sleep -Milliseconds 200 }
     if (Test-Open $Folder) { throw "Close $name first, then try again." }
 }
 
@@ -186,6 +196,9 @@ function Uninstall-Program {
 }
 
 $failed = $false
+# Idle processes of AI assistants end while this is raised (src/assistant/signal.rs).
+$release = New-Object Threading.EventWaitHandle $false, 'ManualReset', 'Local\CoeurBrowser.Update'
+$release.Set() | Out-Null
 try {
     if ($Update -and $Uninstall) { throw '-Update and -Uninstall exclude each other.' }
     if ($RemoveData -and !$Uninstall) { throw '-RemoveData only works with -Uninstall.' }
@@ -199,9 +212,12 @@ try {
 } catch {
     $failed = $true
     Write-Host $_.Exception.Message -ForegroundColor Red
+} finally {
+    $release.Reset() | Out-Null
+    $release.Dispose()
 }
 # Whatever happened, the person who asked for a restart gets a browser.
-if ($Update -and $Restart -and !(Test-Open $target)) {
+if ($Update -and $Restart -and !(Test-Browser $target)) {
     Start-Process -FilePath (Join-Path $target 'coeur_browser.exe') -WorkingDirectory $target
 }
 if (!$Quiet) { Read-Host 'Press Enter to close' | Out-Null }

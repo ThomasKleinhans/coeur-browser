@@ -1,3 +1,4 @@
+mod assistants;
 #[cfg(feature = "resource-bench")]
 mod bench;
 #[cfg(feature = "tab-smoke")]

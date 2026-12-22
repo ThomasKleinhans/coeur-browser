@@ -98,6 +98,9 @@ pub(crate) struct Status<'a> {
     pub update: Update,
     /// The setup of this copy can replace it.
     pub installed: bool,
+    /// Both are read only while the settings show them.
+    pub assistants: bool,
+    pub assistant_active: bool,
 }
 
 /// What is known about new versions of Coeur.
@@ -250,6 +253,8 @@ pub(super) mod samples {
                 failure: self.failure.as_ref(),
                 update: self.update,
                 installed: self.installed,
+                assistants: true,
+                assistant_active: true,
             }
         }
     }

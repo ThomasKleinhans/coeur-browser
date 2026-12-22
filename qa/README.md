@@ -185,6 +185,21 @@ on a local page, then ends the process of a page and stops its server. It also
 fails when a known gap starts working. Update the
 [compatibility report](../docs/compatibility.md) with the result.
 
+## AI assistants
+
+Build with `tab-smoke` as above, then:
+
+```powershell
+python qa/assistant-check.py --exe $exe
+```
+
+Speaks to the browser as an assistant does: the switch and the key, reading and
+using pages, the questions to the user, local addresses, the sandbox, the stop
+and the end of unused pages. It opens no window, because the answers of the user
+come from a file. `--only sending` runs one part, and `--show` prints what the
+assistant receives. The real dialog and the notification near the clock need a
+look by hand.
+
 ## Every view
 
 Build with `tab-smoke` as above, then:
@@ -193,7 +208,7 @@ Build with `tab-smoke` as above, then:
 python qa/scenes.py $exe target/scenes
 ```
 
-Requires `pillow`. Captures the 30 views in both themes, with made-up data. Look
+Requires `pillow`. Captures the 31 views in both themes, with made-up data. Look
 at the pictures: the check only fails when a view is missing.
 
 ## Sandbox

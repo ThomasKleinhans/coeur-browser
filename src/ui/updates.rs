@@ -93,6 +93,10 @@ impl Updates {
 
     /// The browser is about to end.
     pub(super) fn leave(&self, automatic: bool) {
+        // Its processes would keep the program files in use.
+        if self.restart {
+            crate::assistant::stop();
+        }
         if let Some(stage) = &self.stage
             && self.ready.is_some()
             && (automatic || self.restart)

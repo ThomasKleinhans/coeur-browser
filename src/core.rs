@@ -1,3 +1,4 @@
+use crate::assistant::Setup;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashSet, VecDeque};
 use std::fs::{self, File, OpenOptions};
@@ -109,6 +110,12 @@ pub enum Command {
     ToggleBlocking,
     ToggleSleep,
     ToggleUpdates,
+    ToggleAssistants,
+    /// Copies what one assistant needs to start Coeur.
+    CopySetup(Setup),
+    NewAssistantKey,
+    StopAssistant,
+    EraseAssistant,
     /// Looks for a new version, and downloads it when asked to.
     CheckUpdates(bool),
     RestartToUpdate,

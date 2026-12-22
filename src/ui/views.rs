@@ -40,6 +40,7 @@ impl Shell {
     pub(super) fn status(&self) -> Status<'_> {
         let id = self.session.active;
         let page = self.live.get(&id);
+        let (assistants, assistant_active) = self.assistants();
         let zoom = page
             .and_then(|p| p.view.browser())
             .and_then(|b| b.host())
@@ -62,6 +63,8 @@ impl Shell {
                 .map(|r| (r.origin.as_str(), r.wanted.as_slice())),
             failure: page.and_then(|p| p.failure.as_ref()),
             update: self.updates.shown(),
+            assistants,
+            assistant_active,
             installed: self.updates.installed(),
         }
     }
@@ -401,6 +404,11 @@ impl Shell {
             }
             ToggleSleep => self.session.sleep_off = !self.session.sleep_off,
             ToggleUpdates => self.session.updates_off = !self.session.updates_off,
+            ToggleAssistants => self.toggle_assistants(),
+            CopySetup(setup) => self.copy_setup(setup),
+            NewAssistantKey => self.new_assistant_key(),
+            StopAssistant => self.stop_assistant(),
+            EraseAssistant => self.erase_assistant(),
             CheckUpdates(download) => self.check_updates(download),
             RestartToUpdate => {
                 self.updates.restart = true;

@@ -1,3 +1,4 @@
+mod assistant;
 mod controls;
 mod core;
 mod engine;
@@ -50,6 +51,11 @@ unsafe extern "C" fn RunWinMain(
 fn run(args: MainArgs, sandbox: *mut u8) -> i32 {
     if sandbox.is_null() || cef::api_hash(sys::CEF_API_VERSION_LAST, 0).is_null() {
         return 1;
+    }
+    match assistant::role() {
+        Some(assistant::Role::Front) => return assistant::serve(),
+        Some(assistant::Role::Worker) => return assistant::drive(&args, sandbox),
+        None => {}
     }
     let exit = cef::execute_process(Some(&args), Some(&mut engine::child_app()), sandbox);
     if exit >= 0 {

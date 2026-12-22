@@ -117,7 +117,8 @@ impl Shell {
         self.downloads.clear_finished();
         engine::erase_network_data();
         let marked = crate::profile_path()
-            .is_some_and(|profile| crate::storage::request_erase(&profile).is_ok());
+            .is_some_and(|profile| crate::storage::request_erase(&profile).is_ok())
+            && Self::forget_assistant();
         self.say(if self.save_now() && marked {
             "History, cookies and cache erased. Quit Coeur to erase the remaining site data."
         } else {

@@ -1,7 +1,7 @@
 //! Settings: a list of sections and the rows of the selected one.
 use super::*;
 use crate::core::{Choice, Engine, now, valid_search};
-use crate::policy::Limits;
+use crate::{assistant::Setup, policy::Limits};
 
 const NAV: i32 = 180;
 const GAP: i32 = 56;
@@ -181,6 +181,7 @@ pub(in super::super) fn settings(
         Section::Appearance => appearance(&mut rows, status),
         Section::Privacy => privacy(&mut rows, status),
         Section::Memory => memory(&mut rows, status),
+        Section::Assistants => assistants(&mut rows, status),
         Section::Shortcuts => shortcuts(&mut rows),
     }
     let bottom = rows.y.max(y);
@@ -561,6 +562,65 @@ fn memory(rows: &mut Rows, status: &Status) {
             Control::Select(limit_name(choice, value), Command::Choose(choice)),
         );
     }
+}
+
+fn assistants(rows: &mut Rows, status: &Status) {
+    let button = |label, command| Control::Button(label, Kind::Plain, command);
+    rows.title("Access");
+    rows.row(
+        "Let AI assistants use Coeur",
+        "Claude, ChatGPT and others can open and use pages, without a window. They get a profile of their own: they never see your tabs, your history or the sites where you are signed in.",
+        Control::Switch(status.assistants, Command::ToggleAssistants),
+    );
+    if status.assistant_active {
+        rows.row(
+            "An assistant has pages open now",
+            "Stopping closes them at once.",
+            Control::Button("Stop", Kind::Main, Command::StopAssistant),
+        );
+    }
+    rows.y += 14;
+    rows.note(
+        "Coeur asks you before an assistant signs in, pays, sends, deletes or downloads something. It recognizes most of these actions, not all of them. What the assistant reads goes to the company that runs it.",
+    );
+    if status.assistants {
+        rows.space();
+        rows.title("Connect an assistant");
+        for (name, detail, setup) in [
+            (
+                "Claude Code",
+                "Copies a command. Run it once in PowerShell.",
+                Setup::ClaudeCode,
+            ),
+            (
+                "Claude Desktop",
+                "Copies the setup. In Claude, open Settings > Developer > Edit Config and paste it in the file. Then quit Claude and open it again.",
+                Setup::ClaudeDesktop,
+            ),
+            (
+                "ChatGPT and Codex",
+                "Copies the setup. Paste it at the end of .codex\\config.toml in your user folder, then restart the app. ChatGPT on the web cannot use it.",
+                Setup::ChatGpt,
+            ),
+        ] {
+            rows.row(name, detail, button("Copy", Command::CopySetup(setup)));
+            if let Some(Item::Press(_, press)) = rows.scene.items.last_mut() {
+                press.name = format!("Copy the setup for {name}");
+            }
+        }
+        rows.row(
+            "Key",
+            "The setup holds a secret key. With a new one, every assistant has to be connected again.",
+            button("New key", Command::NewAssistantKey),
+        );
+    }
+    rows.space();
+    rows.title("Data of the assistants");
+    rows.row(
+        "Browsing data",
+        "Cookies, sign-ins and cache of their profile. Yours stay.",
+        button("Erase", Command::EraseAssistant),
+    );
 }
 
 fn shortcuts(rows: &mut Rows) {

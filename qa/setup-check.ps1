@@ -75,8 +75,17 @@ try {
     Copy-Item -LiteralPath $zip, "$(Split-Path $zip)/coeur-browser-update.json" $stage
     Rename-Item "$stage\coeur-browser-update.json" 'update.json'
     $before = (Get-Item -LiteralPath $target).CreationTimeUtc
+    # An AI assistant keeps this process, which must not hold the files back.
+    $start = [Diagnostics.ProcessStartInfo]::new("$target\coeur_browser.exe", '--assistant')
+    $start.UseShellExecute = $false
+    $start.RedirectStandardInput = $true
+    $start.RedirectStandardOutput = $true
+    $idle = [Diagnostics.Process]::Start($start)
+    Start-Sleep 1
+    Assert (!$idle.HasExited) 'an assistant is connected'
     $watch = [Diagnostics.Stopwatch]::StartNew()
     Assert (Setup $target @('-Update', '-Destination', $target)) "update by the installed setup, in $([int]$watch.Elapsed.TotalSeconds) s"
+    Assert ($idle.HasExited) 'the idle process of the assistant gave way'
     Assert ((Get-Item -LiteralPath $target).CreationTimeUtc -gt $before -and (Test-Path "$target\coeur_browser.exe")) 'the program was replaced'
     Assert (!(Test-Path $stage) -and !(Test-Path "$target.old") -and !(Test-Path "$target.new")) 'nothing is left beside it'
     Assert ((Get-FileHash "$data\tabs.dat").Hash -eq $tabs) 'this update keeps the data too'

@@ -81,7 +81,7 @@ fn is_allowed(allowed: &HashSet<String>, url: &str) -> bool {
 }
 
 /// The page a tab is moving to. Its requests are judged against this address.
-pub(super) fn page_changed(id: Id, url: String) {
+pub(crate) fn page_changed(id: Id, url: String) {
     with_state(|state| {
         let page = Page {
             allowed: is_allowed(&state.allowed, &url),
@@ -94,7 +94,7 @@ pub(super) fn page_changed(id: Id, url: String) {
 
 /// Corrects the address after a navigation that did not replace the page, such
 /// as a download.
-pub(super) fn page_settled(id: Id, url: String) {
+pub(crate) fn page_settled(id: Id, url: String) {
     with_state(|state| {
         let allowed = is_allowed(&state.allowed, &url);
         if let Some(page) = state.pages.get_mut(&id) {
@@ -104,7 +104,7 @@ pub(super) fn page_settled(id: Id, url: String) {
     });
 }
 
-pub(super) fn page_closed(id: Id) {
+pub(crate) fn page_closed(id: Id) {
     with_state(|state| state.pages.remove(&id));
 }
 
@@ -132,6 +132,33 @@ fn unwanted(rules: &Engine, url: &str, page: &str, kind: &str) -> bool {
     })
 }
 
+/// Whether a request of this tab is blocked, which also counts it. IO thread.
+pub(crate) fn refuses(id: Id, request: &Request) -> bool {
+    let Some(rules) = RULES.get() else {
+        return false;
+    };
+    let Some(kind) = kind(request.resource_type()) else {
+        return false;
+    };
+    let page = {
+        let state = STATE.read().unwrap_or_else(|e| e.into_inner());
+        let page = state.as_ref().filter(|s| !s.off);
+        page.and_then(|s| s.pages.get(&id))
+            .filter(|page| !page.allowed)
+            .map(|page| page.url.clone())
+    };
+    let url = CefString::from(&request.url()).to_string();
+    let blocked = page.is_some_and(|page| unwanted(rules, &url, &page, kind));
+    if blocked {
+        with_state(|state| {
+            if let Some(page) = state.pages.get_mut(&id) {
+                page.blocked = page.blocked.saturating_add(1);
+            }
+        });
+    }
+    blocked
+}
+
 wrap_resource_request_handler! {
     pub struct Filter { id: Id }
     impl ResourceRequestHandler {
@@ -140,25 +167,11 @@ wrap_resource_request_handler! {
             &self, _browser: Option<&mut Browser>, _frame: Option<&mut Frame>,
             request: Option<&mut Request>, _callback: Option<&mut Callback>,
         ) -> ReturnValue {
-            let (Some(rules), Some(request)) = (RULES.get(), request) else {
-                return ReturnValue::CONTINUE;
-            };
-            let Some(kind) = kind(request.resource_type()) else { return ReturnValue::CONTINUE };
-            let page = {
-                let state = STATE.read().unwrap_or_else(|e| e.into_inner());
-                state.as_ref().filter(|s| !s.off).and_then(|s| s.pages.get(&self.id))
-                    .filter(|page| !page.allowed).map(|page| page.url.clone())
-            };
-            let Some(page) = page else { return ReturnValue::CONTINUE };
-            if !unwanted(rules, &CefString::from(&request.url()).to_string(), &page, kind) {
-                return ReturnValue::CONTINUE;
+            if request.is_some_and(|request| refuses(self.id, request)) {
+                ReturnValue::CANCEL
+            } else {
+                ReturnValue::CONTINUE
             }
-            with_state(|state| {
-                if let Some(page) = state.pages.get_mut(&self.id) {
-                    page.blocked = page.blocked.saturating_add(1);
-                }
-            });
-            ReturnValue::CANCEL
         }
 
         // Links never start another program, inside frames included.

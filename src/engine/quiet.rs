@@ -34,14 +34,14 @@ const PREFERENCES: [(&str, bool); 7] = [
 ];
 
 wrap_app! {
-    struct Startup {}
+    struct Startup { more: &'static [&'static str] }
     impl App {
         fn on_before_command_line_processing(
             &self, _process: Option<&CefString>, line: Option<&mut CommandLine>,
         ) {
             let Some(line) = line else { return };
-            for name in SWITCHES {
-                line.append_switch(Some(&CefString::from(name)));
+            for name in SWITCHES.iter().chain(self.more) {
+                line.append_switch(Some(&CefString::from(*name)));
             }
             // CEF turns some features off itself. Keep its list.
             let key = CefString::from("disable-features");
@@ -63,7 +63,12 @@ wrap_app! {
 }
 
 pub fn app() -> App {
-    Startup::new()
+    Startup::new(&[])
+}
+
+/// For pages that nobody sees. They need no help from the graphics card.
+pub fn app_without_window() -> App {
+    Startup::new(&["disable-gpu", "disable-gpu-compositing", "mute-audio"])
 }
 
 /// Call from the first task, before any page opens. Private tabs inherit these

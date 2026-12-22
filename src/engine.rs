@@ -6,7 +6,7 @@ use crate::{
 };
 use cef::*;
 
-mod blocking;
+pub(crate) mod blocking;
 mod downloads;
 mod page_check;
 mod permissions;
@@ -19,7 +19,7 @@ pub use downloads::cancel_download;
 pub use page_check::{Verdict, ask_frames, child_app};
 use permissions::Permissions;
 pub use permissions::{answer, forget_site};
-pub use quiet::{app, set_preferences};
+pub use quiet::{app, app_without_window, set_preferences};
 
 pub enum Event {
     /// Input in the page. True when it may have added text.

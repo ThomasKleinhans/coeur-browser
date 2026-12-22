@@ -271,7 +271,7 @@ impl Shell {
             return;
         }
         // Figures on screen follow the measurements.
-        if self.shows_usage() {
+        if self.shows_usage() || self.shows_assistants() {
             self.paint();
         }
         let r = &self.resources;

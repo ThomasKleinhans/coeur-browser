@@ -129,11 +129,18 @@ fn scene(index: usize, start: &str) -> Option<(&'static str, Vec<Command>)> {
         // The state is made up in `show`.
         28 => ("update-ready", page(Section::General)),
         29 => ("update-menu", vec![Show(Popup::Menu)]),
+        30 => (
+            "assistants",
+            vec![
+                OpenPage(Page::Settings(Section::Assistants)),
+                ToggleAssistants,
+            ],
+        ),
         _ => return None,
     })
 }
 
-const COUNT: usize = 30;
+const COUNT: usize = 31;
 
 /// All views, or those listed in COEUR_BROWSER_SCENES.
 fn wanted(index: usize) -> bool {
@@ -171,7 +178,7 @@ fn show(shell: &mut Shell, index: usize) {
     }
     shell.apply(Command::Dismiss);
     shell.open.toast = None;
-    shell.updates.pretend(index % COUNT >= 28);
+    shell.updates.pretend(matches!(index % COUNT, 28 | 29));
     for command in commands {
         shell.apply(command);
     }

@@ -183,6 +183,18 @@ These environment variables replace the limits of the settings for one launch.
 
 The policy takes the least recently active eligible tab and closes at most one view at a time. If each background tab is protected or ineligible, the browser can exceed the targets. RAM and CPU are estimates for the observed process tree. Shared processes prevent meaningful per-tab attribution.
 
+### AI assistants
+
+Claude, ChatGPT and other programs that speak the Model Context Protocol can use Coeur by themselves, without a window.
+
+1. Turn on **Settings > AI assistants**. It is off by default, and then nothing runs.
+2. Press **Copy** beside your assistant and paste the text where the page says. Claude Code, Claude Desktop, the ChatGPT app and Codex are listed. ChatGPT on the web cannot start a program on your PC.
+3. Ask the assistant to use Coeur.
+
+The assistant gets a separate profile that is signed in nowhere. It never sees your tabs, history or accounts. Before it signs in, fills in a password or a card, pays, sends, deletes or downloads something, or opens an address of your local network, Coeur asks you in a Windows dialog. No answer within 45 seconds is a refusal. The icon near the clock shows that an assistant is at work, and stops it at once. Coeur recognizes most sensitive actions, not all of them, and whatever the assistant reads goes to the company that runs it.
+
+While connected, it takes about 7 MB of memory. With a page open, it takes about 140 MB, and that is freed after five minutes without use. See the [decision and its limits](docs/adr/0017-ai-assistants.md).
+
 ### Smoke test and benchmarks
 
 See the [Windows checks](qa/README.md) and the [benchmarks](benchmarks/README.md).
