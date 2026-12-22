@@ -1,0 +1,5 @@
+# Pinned so that everyone builds the same program. Update it with the engine.
+[toolchain]
+channel = "1.100.1"
+profile = "minimal"
+components = ["rustfmt", "clippy"]

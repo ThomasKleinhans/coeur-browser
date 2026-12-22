@@ -21,6 +21,13 @@ if (!(Test-Path "$cef/$sha256.ready")) {
 }
 $env:LIB = "$cef\Release;$env:LIB"
 $env:PATH = "$cef\Release;$env:PATH"
+# The same source and tools give the same program, whoever builds it: no symbol
+# file, and neutral names instead of the local folders.
+$cargoHome = if ($env:CARGO_HOME) { [IO.Path]::GetFullPath($env:CARGO_HOME) } else { "$env:USERPROFILE\.cargo" }
+$flags = '-Clink-arg=/DEBUG:NONE'
+if ("$cargoHome$PSScriptRoot" -match '\s') { Write-Warning 'A build folder has a space in its path: the program will contain local paths.' }
+else { $flags += " --remap-path-prefix=$PSScriptRoot=coeur --remap-path-prefix=$cargoHome=cargo" }
+$env:CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS = $flags
 cargo build --locked --release
 if ($LASTEXITCODE) { throw 'Release build failed.' }
 Copy-Item "$cef/Release/bootstrap.exe" "$out/coeur_browser.exe" -Force

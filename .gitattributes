@@ -1,0 +1,6 @@
+# The same bytes on every PC, so that everyone builds the same program.
+* text=auto eol=lf
+*.cmd text eol=crlf
+*.bin binary
+*.ico binary
+*.png binary

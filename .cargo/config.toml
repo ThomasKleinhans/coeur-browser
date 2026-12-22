@@ -1,6 +1,10 @@
 # Link the C runtime statically so users need no Visual C++ redistributable.
+# /Brepro replaces the build date with a hash of the content.
 [target.x86_64-pc-windows-msvc]
-rustflags = ["-C", "target-feature=+crt-static"]
+rustflags = [
+    "-C", "target-feature=+crt-static",
+    "-C", "link-arg=/Brepro",
+]
 
 # Use CEF's C ABI directly. The Windows bootstrap owns sandbox initialization.
 [target.x86_64-pc-windows-msvc.cef_dll_wrapper]

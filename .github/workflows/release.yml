@@ -26,11 +26,8 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Install stable Rust
-        run: |
-          rustup toolchain install stable --profile minimal
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          rustup default stable
+      - name: Install the pinned Rust
+        run: rustup toolchain install
 
       - name: Build
         run: ./build.ps1
