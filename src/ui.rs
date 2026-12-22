@@ -7,6 +7,8 @@ mod downloads_check;
 mod privacy;
 #[cfg(feature = "tab-smoke")]
 mod privacy_check;
+#[cfg(feature = "tab-smoke")]
+mod private_check;
 mod resources;
 #[cfg(feature = "tab-smoke")]
 mod smoke;
@@ -227,6 +229,8 @@ struct Shell {
     live: HashMap<Id, Live>,
     /// Views kept without a renderer, so Chromium retains their history.
     asleep: HashMap<Id, Live>,
+    /// Shared by the private tabs, and dropped with the last one.
+    private: Option<RequestContext>,
     downloads: Downloads,
     /// Tab that last reported each active download.
     sources: HashMap<u32, Id>,
@@ -249,15 +253,26 @@ impl Shell {
         self.error.clear();
         if !self.wake(id) && !self.live.contains_key(&id) && !self.retiring.contains(&id) {
             let restore = self.take_restore(id);
+            let private = self.session.active().private;
+            if private && self.private.is_none() {
+                self.private = engine::private_context();
+            }
+            let mut context = self.private.clone().filter(|_| private);
             let url = &self.session.active().url;
-            let view = browser_view_create(
-                Some(&mut engine::client(id)),
-                Some(&CefString::from(url.as_str())),
-                Some(&BrowserSettings::default()),
-                None,
-                None,
-                Some(&mut Page::new()),
-            );
+            // A private page never falls back to the normal profile.
+            let isolated = private == context.is_some();
+            let view = isolated
+                .then(|| {
+                    browser_view_create(
+                        Some(&mut engine::client(id)),
+                        Some(&CefString::from(url.as_str())),
+                        Some(&BrowserSettings::default()),
+                        None,
+                        context.as_mut(),
+                        Some(&mut Page::new()),
+                    )
+                })
+                .flatten();
             if let Some(view) = view {
                 let mut child = View::from(&view);
                 // Attaching the view starts CEF browser creation. Seed its
@@ -512,6 +527,10 @@ impl Shell {
                 self.receive(id, ev);
             }
         }
+        // The next private tab starts empty, even if a page is still closing.
+        if !self.session.has_private_tabs() {
+            self.private = None;
+        }
         if self.destroyed
             && self.retiring.is_empty()
             && self.live.is_empty()
@@ -613,6 +632,11 @@ impl Shell {
             }
             Permission(answer) => self.answer_permission(answer),
             ResetSite => self.reset_site(),
+            // Remembering the site would leave a trace of the private visit.
+            AllowAds if self.session.active().private => {
+                self.error = "Open this site in a normal tab to allow its ads.".into();
+                self.paint();
+            }
             AllowAds | ToggleBlocking => {
                 if matches!(cmd, ToggleBlocking) {
                     self.session.blocking_off = !self.session.blocking_off;
@@ -636,6 +660,11 @@ impl Shell {
             ToggleTheme => {
                 self.session.theme = self.session.theme.toggled();
                 self.paint();
+            }
+            NewPrivate => {
+                self.session.new_private_tab(self.start.clone());
+                self.show();
+                self.controls.focus();
             }
             New => {
                 self.session.new_tab(self.start.clone());
@@ -762,7 +791,7 @@ impl Shell {
                 let open = self
                     .session
                     .workspace_tabs()
-                    .find(|t| t.url == url)
+                    .find(|t| t.url == url && !t.private)
                     .map(|t| t.id);
                 self.apply(match open {
                     Some(tab) => Select(tab),
@@ -879,7 +908,11 @@ impl Shell {
             Event::Document => page.activity.interacted = false,
             Event::Capture(on) => page.activity.capture = on,
             Event::Popup(url) if self.shutdown_request.is_none() && core::safe_url(&url) => {
-                self.session.new_tab(url);
+                if tab.private {
+                    self.session.new_private_tab(url);
+                } else {
+                    self.session.new_tab(url);
+                }
                 self.show();
                 return;
             }
@@ -939,6 +972,7 @@ pub fn open(session: Session, start: &str) -> bool {
         start: start.to_owned(),
         live: HashMap::new(),
         asleep: HashMap::new(),
+        private: None,
         downloads: Downloads::default(),
         sources: HashMap::new(),
         discard_downloads: false,
@@ -963,6 +997,7 @@ pub fn open(session: Session, start: &str) -> bool {
         downloads_check::start();
         privacy_check::start();
         blocking_check::start();
+        private_check::start();
     }
     #[cfg(feature = "resource-bench")]
     if crate::is_fixture_url(start) {

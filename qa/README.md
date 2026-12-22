@@ -87,6 +87,17 @@ python qa/blocking-check.py --exe $exe
 
 Covers blocking on, off and for one site, a redirect, a frame and a restart.
 
+## Private tabs
+
+Build with `tab-smoke` as above, then:
+
+```powershell
+python qa/private-check.py --exe $exe
+```
+
+Compares what normal and private tabs can read, then searches the profile for
+traces after a normal exit and after the process is killed.
+
 ## Sandbox
 
 ```powershell

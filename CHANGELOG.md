@@ -9,6 +9,7 @@
 - Added **Erase history** and **Erase browsing data** to the settings.
 - Requests to known ad and tracker addresses are blocked, with EasyList and EasyPrivacy. The settings show the count, allow ads on a site or turn blocking off.
 - Added printing with the Windows dialog (Ctrl+P).
+- Added private tabs (Ctrl+Shift+N). They keep cookies and site data in memory, apart from other tabs, and are not recorded or restored.
 
 ## 0.0.5
 

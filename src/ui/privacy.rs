@@ -14,8 +14,10 @@ impl Shell {
         own: bool,
         wanted: Vec<core::Permission>,
     ) {
-        // Stored answers never apply to a site embedded in another one.
-        let stored = own
+        // Stored answers never apply to a site embedded in another one, and
+        // private tabs always ask.
+        let private = self.session.tabs.iter().any(|t| t.id == id && t.private);
+        let stored = (own && !private)
             .then(|| self.session.stored_answer(&origin, &wanted))
             .flatten();
         let Some(page) = self.live.get_mut(&id) else {
@@ -49,7 +51,7 @@ impl Shell {
             return;
         }
         if let Some(request) = page.request.take() {
-            if request.own && answer != Answer::Dismiss {
+            if request.own && answer != Answer::Dismiss && !self.session.active().private {
                 self.session
                     .remember(&request.origin, &request.wanted, answer == Answer::Allow);
             }

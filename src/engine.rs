@@ -297,6 +297,20 @@ fn scroll_offset(reply: &[u8]) -> Option<[i32; 2]> {
     Some([read("pageX")?, read("pageY")?])
 }
 
+/// Storage for private tabs. Without a path Chromium keeps it in memory, apart
+/// from the normal profile, and drops it with the last page that uses it.
+pub fn private_context() -> Option<RequestContext> {
+    let settings = RequestContextSettings {
+        size: size_of::<sys::cef_request_context_settings_t>(),
+        ..Default::default()
+    };
+    request_context_create_context(Some(&settings), None).filter(|context| {
+        CefString::from(&context.cache_path())
+            .to_string()
+            .is_empty()
+    })
+}
+
 wrap_completion_callback! {
     struct Finished {}
     impl CompletionCallback {}

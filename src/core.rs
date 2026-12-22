@@ -18,6 +18,7 @@ pub type Id = u64;
 #[derive(Debug)]
 pub enum Command {
     New,
+    NewPrivate,
     Select(Id),
     Close,
     Reopen,
@@ -84,6 +85,19 @@ pub struct Tab {
     /// Reading position in CSS pixels, kept while the page sleeps.
     #[serde(default)]
     pub position: Option<[i32; 2]>,
+    /// Lives in memory only. `Session::stored` leaves these tabs out.
+    #[serde(skip)]
+    pub private: bool,
+}
+
+impl Tab {
+    pub fn shown_title(&self) -> std::borrow::Cow<'_, str> {
+        match (self.private, self.title.as_str()) {
+            (false, title) => title.into(),
+            (true, "") => "Private".into(),
+            (true, title) => format!("Private · {title}").into(),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
@@ -183,7 +197,8 @@ impl Session {
         if !self.valid() {
             return Err("Session contains invalid tab data".to_owned());
         }
-        let bytes = serde_json::to_vec(self).map_err(|_| "Could not encode session".to_owned())?;
+        let bytes = serde_json::to_vec(&self.stored())
+            .map_err(|_| "Could not encode session".to_owned())?;
         if bytes.len() as u64 > MAX_SESSION_BYTES {
             return Err("Session exceeds the storage size limit".to_owned());
         }
@@ -210,6 +225,18 @@ impl Session {
         Ok(())
     }
 
+    /// What may be written to disk.
+    fn stored(&self) -> Self {
+        let mut stored = self.clone();
+        stored.tabs.retain(|tab| !tab.private);
+        if !stored.tabs.iter().any(|tab| tab.id == stored.active) {
+            let selected = |tab: &&Tab| stored.workspaces.iter().any(|w| w.selected == tab.id);
+            let next = stored.tabs.iter().find(selected).or(stored.tabs.first());
+            stored.active = next.map_or(0, |tab| tab.id);
+        }
+        stored
+    }
+
     fn valid(&self) -> bool {
         let mut ids = HashSet::with_capacity(self.tabs.len());
         self.next_id > 0
@@ -231,6 +258,18 @@ impl Session {
         self.new_in_workspace(url, self.current_workspace())
     }
 
+    pub fn new_private_tab(&mut self, url: String) -> Id {
+        let id = self.new_tab(url);
+        if let Some(tab) = self.tabs.last_mut() {
+            tab.private = true;
+        }
+        id
+    }
+
+    pub fn has_private_tabs(&self) -> bool {
+        self.tabs.iter().any(|tab| tab.private)
+    }
+
     fn new_in_workspace(&mut self, url: String, workspace: Id) -> Id {
         let id = self.next_id;
         self.next_id += 1;
@@ -242,6 +281,7 @@ impl Session {
             workspace,
             pinned: false,
             position: None,
+            private: false,
         });
         self.select(id);
         id
@@ -264,7 +304,9 @@ impl Session {
         };
         let removed = self.tabs.remove(index);
         let workspace = removed.workspace;
-        self.closed.push_back((index, removed));
+        if !removed.private {
+            self.closed.push_back((index, removed));
+        }
         if self.closed.len() > MAX_RECENTLY_CLOSED {
             self.closed.pop_front();
         }
@@ -479,6 +521,26 @@ mod tests {
             assert!(Session::load(&dir.0, START).is_err());
             assert_eq!(fs::read(&path).unwrap(), bad);
         }
+    }
+
+    #[test]
+    fn private_tabs_are_never_stored_or_recorded() {
+        let mut session = Session::fresh(START);
+        let normal = session.active;
+        let private = session.new_private_tab("https://private.example/".to_owned());
+        session.record_visit(private);
+        assert!(session.history.is_empty());
+        let stored = session.stored();
+        assert!(stored.valid());
+        assert_eq!((stored.tabs.len(), stored.active), (1, normal));
+        session.close(normal);
+        let stored = session.stored();
+        assert!(stored.valid());
+        assert_eq!((stored.tabs.len(), stored.active), (0, 0));
+        session.close(private);
+        assert!(!session.has_private_tabs());
+        assert_eq!(session.reopen(), Some(normal));
+        assert_eq!(session.reopen(), None);
     }
 
     #[test]

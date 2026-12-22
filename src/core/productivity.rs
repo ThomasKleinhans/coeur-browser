@@ -173,7 +173,7 @@ impl Session {
     }
 
     pub fn record_visit(&mut self, tab: Id) {
-        let Some(tab) = self.tabs.iter().find(|t| t.id == tab) else {
+        let Some(tab) = self.tabs.iter().find(|t| t.id == tab && !t.private) else {
             return;
         };
         let entry = PageRecord {

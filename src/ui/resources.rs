@@ -128,10 +128,9 @@ impl Shell {
         } else {
             "[L] "
         };
-        let title = if tab.title.is_empty() {
-            "Untitled"
-        } else {
-            &tab.title
+        let title = match tab.shown_title() {
+            title if title.is_empty() => "Untitled".into(),
+            title => title,
         };
         let title: String = title
             .chars()

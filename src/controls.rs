@@ -44,6 +44,7 @@ pub struct PageState<'a> {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Action {
     New,
+    NewPrivate,
     Close,
     Reopen,
     Next,
@@ -91,6 +92,7 @@ impl Action {
     fn run(self) {
         command(match self {
             Self::New => Command::New,
+            Self::NewPrivate => Command::NewPrivate,
             Self::Close => Command::Close,
             Self::Reopen => Command::Reopen,
             Self::Next => Command::Next,
@@ -320,6 +322,7 @@ impl Navigation {
 const MENU_START: i32 = 2000;
 const MENU: &[(&str, Action)] = &[
     ("Search and commands", Action::Palette),
+    ("New private tab (Ctrl+Shift+N)", Action::NewPrivate),
     ("Favourites", Action::Favorites),
     ("History", Action::History),
     ("Downloads", Action::Downloads),
@@ -986,7 +989,7 @@ impl Controls {
         self.productivity.update(session, session.theme, &colors);
         let changed_tab = self.active.replace(Some(tab.id)) != Some(tab.id);
         self.address
-            .update(&tab.url, &tab.title, changed_tab, &colors);
+            .update(&tab.url, &tab.shown_title(), changed_tab, &colors);
 
         self.loading.set(page.loading);
         if self.loading_shown.replace(Some(page.loading)) != Some(page.loading) {
@@ -1172,6 +1175,7 @@ impl Shortcut {
 
 const SHORTCUTS: &[Shortcut] = &[
     Shortcut::new(b'T' as i32, false, true, false, Action::New),
+    Shortcut::new(b'N' as i32, true, true, false, Action::NewPrivate),
     Shortcut::new(b'K' as i32, false, true, false, Action::Palette),
     Shortcut::new(b'P' as i32, false, true, false, Action::Print),
     Shortcut::new(b'J' as i32, false, true, false, Action::Downloads),
