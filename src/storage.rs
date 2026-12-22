@@ -1,8 +1,7 @@
 //! Windows profile protection, called on startup and after the CEF loop exits,
 //! and the few shell calls that downloads need.
 use std::{
-    ffi::OsString,
-    os::windows::{ffi::OsStringExt, process::CommandExt},
+    os::windows::process::CommandExt,
     path::{Path, PathBuf},
     process::Command,
     ptr::{null, null_mut},
@@ -18,6 +17,8 @@ use windows_sys::{
     core::w,
 };
 
+#[cfg(not(feature = "tab-smoke"))]
+use std::{ffi::OsString, os::windows::ffi::OsStringExt};
 #[cfg(not(feature = "tab-smoke"))]
 use windows_sys::Win32::{
     System::Com::CoTaskMemFree,
