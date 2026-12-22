@@ -13,6 +13,8 @@ mod resources;
 #[cfg(feature = "tab-smoke")]
 mod scenes;
 #[cfg(feature = "tab-smoke")]
+mod sleep_check;
+#[cfg(feature = "tab-smoke")]
 mod smoke;
 mod views;
 mod wake;
@@ -83,6 +85,7 @@ fn invalidates_sleep(event: &Event) -> bool {
         Event::Interaction(_)
             | Event::Document
             | Event::Capture(_)
+            | Event::Audible
             | Event::Loading(true, ..)
             | Event::Address(_)
             | Event::Crashed
@@ -231,6 +234,8 @@ struct Live {
     failure: Option<Failure>,
     restore: Option<wake::Restore>,
     request: Option<Request>,
+    /// Set until Chromium answers a reload asked by the shell.
+    reloading: Option<i32>,
 }
 
 /// A question the page is waiting on.
@@ -327,6 +332,7 @@ impl Shell {
                             failure: None,
                             restore,
                             request: None,
+                            reloading: None,
                         },
                     );
                 } else {
@@ -546,6 +552,9 @@ impl Shell {
                     self.paint();
                 }
             }
+            Message::Browser(id, Event::Checked(token, verdict)) => {
+                self.frame_checked(id, token, verdict);
+            }
             Message::Browser(id, Event::Position(message, position)) => {
                 self.position_measured(id, message, position);
             }
@@ -682,17 +691,23 @@ impl Shell {
         let Some(tab) = self.session.tabs.iter_mut().find(|t| t.id == id) else {
             return;
         };
+        if matches!(ev, Event::Document | Event::Loading(..) | Event::Failed(_)) {
+            page.reloading = None;
+        }
         match ev {
             // Nothing shown depends on these.
             Event::Interaction(typed) => {
-                page.activity.interacted = true;
                 page.activity.typed |= typed;
+                return;
+            }
+            Event::Audible => {
+                page.activity.sounded = true;
                 return;
             }
             // Input belonged to the document that has just been replaced.
             Event::Document => {
-                page.activity.interacted = false;
                 page.activity.typed = false;
+                page.activity.sounded = false;
                 if id == self.session.active
                     && let Some(search) = &mut self.open.find
                 {
@@ -822,6 +837,7 @@ pub fn open(session: Session, start: &str) -> bool {
     if crate::is_fixture_url(start) {
         smoke::start();
         wake_check::start();
+        sleep_check::start();
         downloads_check::start();
         privacy_check::start();
         blocking_check::start();

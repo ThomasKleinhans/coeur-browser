@@ -16,10 +16,13 @@ pub(super) const WINDOW_CLOSE: &str = "window close";
 pub(super) const MANUAL: &str = "You asked for it.";
 
 pub(super) struct Activity {
-    pub(super) interacted: bool,
     /// Text may have been typed, which a reload would lose.
     pub(super) typed: bool,
     pub(super) capture: bool,
+    /// This document made sound. Whether it still does is asked before sleep.
+    pub(super) sounded: bool,
+    /// When the page was last found to have something to lose.
+    pub(super) refused: Option<Instant>,
     created: Instant,
     hidden: Instant,
 }
@@ -28,9 +31,10 @@ impl Activity {
     pub(super) fn new() -> Self {
         let now = Instant::now();
         Self {
-            interacted: false,
             typed: false,
             capture: false,
+            sounded: false,
+            refused: None,
             created: now,
             hidden: now,
         }
@@ -49,6 +53,8 @@ pub(super) struct Manager {
     pub(super) last: Option<String>,
     last_close: Option<Instant>,
     pub(super) probes: HashMap<Id, wake::Probe>,
+    /// Number of the last question asked before a sleep, or of a reload.
+    pub(super) token: i32,
     /// Renderers this shell asked Chromium to end. Other exits are crashes.
     pub(super) releasing: HashSet<Id>,
 }
@@ -64,6 +70,7 @@ impl Manager {
             last: None,
             last_close: None,
             probes: HashMap::new(),
+            token: 0,
             releasing: HashSet::new(),
         }
     }
@@ -91,7 +98,13 @@ wrap_task! {
 }
 
 pub(super) fn schedule() {
-    post_delayed_task(ThreadId::UI, Some(&mut Poll::new()), 2000);
+    // The integration build has many tabs to put to sleep, one at each tick.
+    let period = if cfg!(feature = "tab-smoke") {
+        250
+    } else {
+        2000
+    };
+    post_delayed_task(ThreadId::UI, Some(&mut Poll::new()), period);
 }
 
 impl Shell {
@@ -101,6 +114,7 @@ impl Shell {
         if old != Some(active) {
             if let Some(page) = old.and_then(|id| self.live.get_mut(&id)) {
                 page.activity.hidden = Instant::now();
+                page.activity.refused = None;
             }
             if let Some(page) = self.live.get_mut(&active)
                 && let Some(request) = &mut page.request
@@ -144,7 +158,6 @@ impl Shell {
             pinned: tab.pinned,
             private: tab.private,
             awake: tab.protected,
-            auto_sleep: tab.auto_sleep,
         }
     }
 
@@ -174,7 +187,7 @@ impl Shell {
             Some(page)
                 if event_pending(id)
                     || self.resources.pending.contains_key(&id)
-                    || !page.can_reload() =>
+                    || !page.can_sleep() =>
             {
                 Some("This page is busy and cannot sleep now.")
             }
@@ -235,20 +248,21 @@ impl Shell {
         {
             return;
         }
-        let manual = reason == MANUAL;
-        if let Some(page) = self.live.get(&id)
-            && (page.can_sleep() || (manual && page.can_reload() && !page.activity.typed))
-            && page.view.browser().is_some_and(|b| b.is_loading() == 0)
-        {
-            if let Some(host) = page.view.browser().and_then(|b| b.host()) {
-                self.resources.pending.insert(id, reason);
-                if !self.probe_position(id, &host) {
-                    host.close_browser(0);
-                }
-            } else {
-                self.say("This page is busy and cannot sleep now.");
-            }
+        if self.live.get(&id).is_some_and(|page| {
+            page.can_sleep() && page.view.browser().is_some_and(|b| b.is_loading() == 0)
+        }) {
+            self.resources.pending.insert(id, reason);
+            self.ask_page(id, false);
         }
+    }
+
+    /// Sites allowed to notify need their page to run.
+    fn notifies(&self, tab: &Tab) -> bool {
+        core::origin(&tab.url).is_some_and(|origin| {
+            self.session
+                .permission(&origin, core::Permission::Notifications)
+                == Some(true)
+        })
     }
 
     pub(super) fn resource_tick(&mut self) {
@@ -260,12 +274,11 @@ impl Shell {
             self.paint();
         }
         let r = &self.resources;
-        if !r.pending.is_empty()
-            || !self.retiring.is_empty()
-            || !self.session.tabs.iter().any(|t| t.auto_sleep)
-        {
+        if self.session.sleep_off || !r.pending.is_empty() || !self.retiring.is_empty() {
             return;
         }
+        // Asking again at each tick would wake the page for nothing.
+        let retry = r.policy.cooldown * 5;
         // A sample stays valid for six seconds. Don't apply pre-close memory
         // pressure twice, even if the worker has stopped updating.
         let memory = r
@@ -288,9 +301,11 @@ impl Shell {
                     active: tab.id == self.session.active,
                     loading: p.loading,
                     protected: tab.protected
+                        || self.notifies(tab)
                         || self.sources.values().any(|&source| source == tab.id),
-                    consented: tab.auto_sleep && p.can_sleep() && !event_pending(tab.id),
-                    media: p.activity.capture,
+                    restorable: p.can_sleep()
+                        && !event_pending(tab.id)
+                        && p.activity.refused.is_none_or(|at| at.elapsed() >= retry),
                     idle: p.activity.hidden.elapsed(),
                     resident: p.activity.created.elapsed(),
                 })
@@ -311,18 +326,14 @@ impl Shell {
 }
 
 impl Live {
-    /// Nothing running or typed would be lost by a reload.
-    pub(super) fn can_reload(&self) -> bool {
-        !self.loading
+    /// As far as the browser knows, a reload would lose nothing. The page is
+    /// asked for the rest, see `Shell::ask_page`.
+    pub(super) fn can_sleep(&self) -> bool {
+        !self.activity.typed
+            && !self.loading
             && !self.activity.capture
             && self.failure.is_none()
             && self.request.is_none()
             && !self.submitted()
-    }
-
-    /// Automatic sleep also spares pages that were clicked, as a click can
-    /// change what a page shows.
-    pub(super) fn can_sleep(&self) -> bool {
-        self.can_reload() && !self.activity.interacted
     }
 }

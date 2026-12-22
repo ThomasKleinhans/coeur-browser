@@ -103,6 +103,7 @@ pub enum Command {
     ToggleAds,
     BlockAdsAgain(String),
     ToggleBlocking,
+    ToggleSleep,
     /// Chooses what the dialog erases: everything, or only the history.
     EraseAll(bool),
     Erase,
@@ -120,9 +121,6 @@ pub struct Tab {
     pub title: String,
     #[serde(default)]
     pub protected: bool,
-    /// The user lets this tab sleep by itself. Never together with `protected`.
-    #[serde(default)]
-    pub auto_sleep: bool,
     #[serde(default)]
     pub workspace: Id,
     #[serde(default)]
@@ -191,6 +189,9 @@ pub struct Session {
     pub engine: Engine,
     #[serde(default)]
     pub limits: crate::policy::Limits,
+    /// Unused tabs stay loaded.
+    #[serde(default)]
+    pub sleep_off: bool,
     /// False in sessions saved before favourites had a place in the sidebar.
     #[serde(default)]
     pub(super) tiles_chosen: bool,
@@ -219,6 +220,7 @@ impl Session {
             compact: false,
             engine: Engine::default(),
             limits: Default::default(),
+            sleep_off: false,
             tiles_chosen: true,
             next_id: 1,
             closed: VecDeque::new(),
@@ -339,7 +341,6 @@ impl Session {
             url,
             title: String::new(),
             protected: false,
-            auto_sleep: false,
             workspace,
             pinned: false,
             position: None,

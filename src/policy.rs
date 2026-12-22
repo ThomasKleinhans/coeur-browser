@@ -41,9 +41,8 @@ pub struct Candidate {
     pub active: bool,
     pub loading: bool,
     pub protected: bool,
-    /// The user marked this tab, and its page can come back unchanged.
-    pub consented: bool,
-    pub media: bool,
+    /// Nothing seen so far would be lost by a reload.
+    pub restorable: bool,
     /// Time since this page last left the foreground.
     pub idle: Duration,
     /// Time since creation or restoration of this live view.
@@ -92,8 +91,7 @@ impl Policy {
                 !page.active
                     && !page.loading
                     && !page.protected
-                    && page.consented
-                    && !page.media
+                    && page.restorable
                     && page.idle >= self.cooldown
                     && page.resident >= self.cooldown
             })
@@ -134,8 +132,7 @@ mod tests {
             active: false,
             loading: false,
             protected: false,
-            consented: true,
-            media: false,
+            restorable: true,
             idle: seconds(idle),
             resident: seconds(90),
         }
@@ -186,11 +183,7 @@ mod tests {
                 ..protected
             },
             Candidate {
-                consented: false,
-                ..protected
-            },
-            Candidate {
-                media: true,
+                restorable: false,
                 ..protected
             },
             Candidate {

@@ -395,6 +395,7 @@ impl Shell {
                 self.session.blocking_off = !self.session.blocking_off;
                 self.blocking_changed();
             }
+            ToggleSleep => self.session.sleep_off = !self.session.sleep_off,
             EraseAll(all) => self.open.erase_all = all,
             Erase if self.open.erase_all => self.erase_data(),
             Erase => self.erase_history(),
@@ -448,11 +449,19 @@ impl Shell {
             }
             Back | Forward | Reload | Stop => {
                 self.open.page = None;
+                let crashed = self.live.get(&id).is_some_and(|page| {
+                    page.failure
+                        .as_ref()
+                        .is_some_and(|f| f.kind == FailureKind::Crashed)
+                });
                 if let Some(b) = browser {
                     match cmd {
                         Back => b.go_back(),
                         Forward => b.go_forward(),
-                        Reload => b.reload(),
+                        // The page answers itself unless it has crashed, and
+                        // may first ask to confirm.
+                        Reload if !crashed => b.reload(),
+                        Reload => self.reload_page(id),
                         _ => b.stop_load(),
                     }
                 }
@@ -488,16 +497,9 @@ impl Shell {
                 self.moving = Some(id);
             }
             TabAct::Sleep => self.request_sleep(id),
-            TabAct::AutoSleep | TabAct::KeepAwake => {
-                let Some(tab) = self.session.tabs.iter_mut().find(|t| t.id == id) else {
-                    return;
-                };
-                if act == TabAct::AutoSleep {
-                    tab.auto_sleep = !tab.auto_sleep;
-                    tab.protected = false;
-                } else {
+            TabAct::KeepAwake => {
+                if let Some(tab) = self.session.tabs.iter_mut().find(|t| t.id == id) {
                     tab.protected = !tab.protected;
-                    tab.auto_sleep = false;
                 }
             }
             TabAct::Close => self.close_tab(id),

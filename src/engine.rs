@@ -8,24 +8,30 @@ use cef::*;
 
 mod blocking;
 mod downloads;
+mod page_check;
 mod permissions;
 mod quiet;
 use blocking::Filter;
 pub use blocking::{blocked_count, load_rules, set_blocking};
 use downloads::Transfers;
 pub use downloads::cancel_download;
+pub use page_check::{Verdict, ask_frames, child_app};
 use permissions::Permissions;
 pub use permissions::{answer, forget_site};
 pub use quiet::{app, set_preferences};
 
 pub enum Event {
-    /// Input in the page. True when it may have been typed text.
+    /// Input in the page. True when it may have added text.
     Interaction(bool),
     /// A new main document replaced the previous one.
     Document,
     /// DevTools message ID and scroll offset in CSS pixels.
     Position(i32, Option<[i32; 2]>),
     Capture(bool),
+    /// The page started to make sound.
+    Audible,
+    /// Token of the question and answer of one frame before sleep.
+    Checked(i32, Verdict),
     Address(String),
     Title(String),
     Loading(bool, bool, bool),
@@ -66,6 +72,66 @@ wrap_client! {
         fn download_handler(&self) -> Option<DownloadHandler> { Some(Transfers::new(self.id)) }
         fn focus_handler(&self) -> Option<FocusHandler> { Some(Focus::new()) }
         fn find_handler(&self) -> Option<FindHandler> { Some(Finder::new(self.id)) }
+        fn audio_handler(&self) -> Option<AudioHandler> { Some(Sound::new(self.id)) }
+        fn context_menu_handler(&self) -> Option<ContextMenuHandler> { Some(PageMenu::new(self.id)) }
+        fn drag_handler(&self) -> Option<DragHandler> { Some(Dropped::new(self.id)) }
+
+        fn on_process_message_received(
+            &self, _browser: Option<&mut Browser>, _frame: Option<&mut Frame>,
+            source: ProcessId, message: Option<&mut ProcessMessage>,
+        ) -> i32 {
+            match page_check::answered(message).filter(|_| source == ProcessId::RENDERER) {
+                Some(answer) => {
+                    event(self.id, answer);
+                    1
+                }
+                None => 0,
+            }
+        }
+    }
+}
+
+wrap_audio_handler! {
+    struct Sound { id: Id }
+    impl AudioHandler {
+        // CEF asks when a page becomes audible. Refusing the capture leaves the
+        // sound alone, and the question is the only sign that it plays.
+        fn audio_parameters(
+            &self, _browser: Option<&mut Browser>, _params: Option<&mut AudioParameters>,
+        ) -> i32 {
+            event(self.id, Event::Audible);
+            0
+        }
+    }
+}
+
+// Text can also arrive without a key: pasted from the menu, or dropped.
+wrap_context_menu_handler! {
+    struct PageMenu { id: Id }
+    impl ContextMenuHandler {
+        fn on_context_menu_command(
+            &self, _browser: Option<&mut Browser>, _frame: Option<&mut Frame>,
+            _params: Option<&mut ContextMenuParams>, command: i32, _flags: EventFlags,
+        ) -> i32 {
+            let paste = [sys::cef_menu_id_t::MENU_ID_PASTE, sys::cef_menu_id_t::MENU_ID_PASTE_MATCH_STYLE];
+            if paste.iter().any(|id| *id as i32 == command) {
+                event(self.id, Event::Interaction(true));
+            }
+            0
+        }
+    }
+}
+
+wrap_drag_handler! {
+    struct Dropped { id: Id }
+    impl DragHandler {
+        fn on_drag_enter(
+            &self, _browser: Option<&mut Browser>, _data: Option<&mut DragData>,
+            _mask: DragOperationsMask,
+        ) -> i32 {
+            event(self.id, Event::Interaction(true));
+            0
+        }
     }
 }
 
@@ -78,9 +144,14 @@ wrap_input_handler! {
             &self, _browser: Option<&mut Browser>, input: Option<&KeyboardInputEvent>,
             context: Option<&InputEventContext>, _shortcut: Option<&mut i32>,
         ) -> i32 {
-            if input.is_some_and(|key| key.type_ == KeyEventType::CHAR
-                || (key.type_ != KeyEventType::KEYUP
-                    && context.is_none_or(|ctx| ctx.focus_on_editable_field != 0))) {
+            let field = context.is_none_or(|ctx| ctx.focus_on_editable_field != 0);
+            // Outside a field, the space bar scrolls. Other keys may be a game's.
+            const SPACE: i32 = 0x20;
+            if input.is_some_and(|key| match key.type_ {
+                KeyEventType::KEYUP => false,
+                KeyEventType::CHAR => field || key.windows_key_code != SPACE,
+                _ => field,
+            }) {
                 event(self.id, Event::Interaction(true));
             }
             0

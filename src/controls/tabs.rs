@@ -24,7 +24,6 @@ pub(crate) struct TabItem {
     pub pinned: bool,
     pub private: bool,
     pub awake: bool,
-    pub auto_sleep: bool,
 }
 
 /// A solid color and the image that rounds it. The toolkit draws images above
@@ -266,7 +265,6 @@ impl Row {
             (tab.private, "Private"),
             (tab.pinned, "Pinned"),
             (tab.awake, "Kept awake"),
-            (tab.auto_sleep, "Can sleep by itself"),
         ] {
             if on {
                 states.push(name);

@@ -92,7 +92,6 @@ pub enum TabAct {
     To(Id),
     ToNew,
     Sleep,
-    AutoSleep,
     KeepAwake,
     Close,
 }

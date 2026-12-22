@@ -77,11 +77,11 @@ fn advance(shell: &mut Shell, count: usize, phase: Phase) -> Option<Phase> {
         || shell
             .live
             .values()
-            .any(|page| page.activity.interacted || page.failure.is_some())
+            .any(|page| page.activity.typed || page.failure.is_some())
     {
         return None;
     }
-    // Never auto-consent to a redirect, an edited page or an unknown tab.
+    // Never continue with a redirect, an edited page or an unknown tab.
     if shell.live.values().any(|p| p.loading)
         || !shell.retiring.is_empty()
         || !shell.session.tabs.iter().enumerate().all(|(i, tab)| {
@@ -113,7 +113,7 @@ fn advance(shell: &mut Shell, count: usize, phase: Phase) -> Option<Phase> {
                 cooldown: Duration::from_secs(1),
             };
             for tab in &mut shell.session.tabs {
-                tab.auto_sleep = tab.id != active && !(mixed && kept(tab.id));
+                tab.protected = mixed && kept(tab.id);
             }
             Some(Phase::Drain)
         }
@@ -182,10 +182,6 @@ fn advance(shell: &mut Shell, count: usize, phase: Phase) -> Option<Phase> {
 }
 
 fn rediscard(shell: &mut Shell, count: usize, ms: u128) -> Option<Phase> {
-    // The answer given for this tab outlives its page.
-    if !shell.session.tabs.first()?.auto_sleep {
-        return None;
-    }
     shell.apply(Command::Select(count as Id));
     Some(Phase::Rediscard(ms))
 }

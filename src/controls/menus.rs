@@ -191,7 +191,6 @@ pub(super) fn tab(session: &Session, tab: &Tab, sleeping: bool) -> Vec<Entry> {
         Entry::Sub("Move", places),
         Entry::Separator,
         line("Put to sleep", TabAct::Sleep).state(None, page && !sleeping),
-        line("Can sleep by itself", TabAct::AutoSleep).state(Some(tab.auto_sleep), page),
         line("Keep awake", TabAct::KeepAwake).state(Some(tab.protected), page),
         Entry::Separator,
         line("Close tab", TabAct::Close).with_keys(Command::Close),

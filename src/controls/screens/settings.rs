@@ -439,9 +439,18 @@ fn memory(rows: &mut Rows, status: &Status) {
     rows.title("Automatic sleep");
     rows.y -= 6;
     rows.note(
-        "Only tabs marked “Can sleep by itself” are concerned. Right-click a tab to mark it. A tab wakes at the same place in the page.",
+        "Unused tabs release their memory and reload at the same place when you come back. A tab stays awake while it plays, downloads a file, uses the camera or microphone, holds text you typed or may send you notifications. Right-click a tab to always keep it awake.",
     );
     rows.y += 10;
+    let on = !status.session.sleep_off;
+    rows.row(
+        "Put unused tabs to sleep",
+        "",
+        Control::Switch(on, Command::ToggleSleep),
+    );
+    if !on {
+        return;
+    }
     let limits = &status.session.limits;
     for (choice, name, value) in [
         (

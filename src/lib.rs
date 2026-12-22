@@ -49,7 +49,7 @@ fn run(args: MainArgs, sandbox: *mut u8) -> i32 {
     if sandbox.is_null() || cef::api_hash(sys::CEF_API_VERSION_LAST, 0).is_null() {
         return 1;
     }
-    let exit = cef::execute_process(Some(&args), None, sandbox);
+    let exit = cef::execute_process(Some(&args), Some(&mut engine::child_app()), sandbox);
     if exit >= 0 {
         return exit;
     }
