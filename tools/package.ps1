@@ -25,6 +25,14 @@ $files = @('coeur_browser.exe', 'coeur_browser.dll', 'COEUR_BROWSER_LICENSE.txt'
 $files += (Get-ChildItem "$root/target/cef/Release/*" -Include *.dll, *.bin, *.json).Name
 $files += (Get-ChildItem "$root/target/cef/Resources").Name
 foreach ($file in $files) { Copy-Item (Join-Path $release $file) $folder -Recurse }
+Copy-Item "$PSScriptRoot/setup.ps1", "$PSScriptRoot/install.cmd" $folder
+
+# The setup checks this list before it installs, and removes only these files.
+$prefix = (Resolve-Path $folder).Path.Length + 1
+$paths = [string[]](Get-ChildItem $folder -Recurse -File | ForEach-Object { $_.FullName.Substring($prefix).Replace('\', '/') })
+[Array]::Sort($paths, [StringComparer]::Ordinal)
+$sums = foreach ($path in $paths) { "$((Get-FileHash -LiteralPath "$folder/$path").Hash.ToLowerInvariant())  $path" }
+[IO.File]::WriteAllText("$folder/files.sha256", ($sums -join "`n") + "`n")
 
 $zip = Join-Path $package "$name.zip"
 & "$env:SystemRoot/System32/tar.exe" -a -cf $zip -C $package $name
@@ -37,7 +45,7 @@ $($section.Groups[1].Value.Trim())
 
 ## Install
 
-Download ``$name.zip``, extract the whole folder and run ``coeur_browser.exe``. Requires Windows 11 x64. The program is not signed yet, so Windows may show a warning at first launch.
+Download ``$name.zip``, extract the whole folder and run ``install.cmd``. It needs no administrator rights, and also updates an earlier installation. You can run ``coeur_browser.exe`` without installing it too. Requires Windows 11 x64. The program is not signed yet, so Windows may show a warning at first launch.
 "@
 [IO.File]::WriteAllText("$package/notes.md", $notes)
 Write-Host "Packaged $zip"

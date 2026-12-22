@@ -1,4 +1,5 @@
 # Windows x64, run after staging the release build.
+param([string]$Exe = "$PSScriptRoot/../target/release/coeur_browser.exe")
 $ErrorActionPreference = 'Stop'
 if (-not ('RendererToken' -as [type])) {
 Add-Type -TypeDefinition @'
@@ -37,7 +38,7 @@ public static class RendererToken {
 }
 '@
 }
-$start = [Diagnostics.ProcessStartInfo]::new((Resolve-Path "$PSScriptRoot/../target/release/coeur_browser.exe").Path)
+$start = [Diagnostics.ProcessStartInfo]::new((Resolve-Path -LiteralPath $Exe).Path)
 $start.UseShellExecute = $false
 $tempRoot = (Resolve-Path ([IO.Path]::GetTempPath())).Path
 $profileDir = Join-Path $tempRoot ("coeur-browser-check-" + [guid]::NewGuid())
