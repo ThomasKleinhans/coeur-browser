@@ -49,7 +49,7 @@ fn tick(shell: &mut Shell, phase: u32) {
         0 | 30 if ready => (vec![page("on")], phase + 1, 1500),
         // At least three, as Chromium can ask again for a preloaded script:
         // a script, a redirected script and a script in a frame.
-        1 if ready && blocked >= 3 => (vec![AllowAds], 2, 1500),
+        1 if ready && blocked >= 3 => (vec![ToggleAds], 2, 1500),
         2 if ready && blocked == 0 => (vec![page("site-allowed")], 3, 1500),
         3 if ready && blocked == 0 => (vec![Go(format!("{other}/page?other-site"))], 4, 1500),
         4 if ready && blocked >= 3 => (vec![ToggleBlocking], 5, 1500),

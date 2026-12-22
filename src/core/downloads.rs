@@ -74,26 +74,30 @@ impl Downloads {
 }
 
 impl Download {
-    pub fn summary(&self) -> String {
-        let name = clean_label(&self.name, 60);
-        let state = match self.progress {
-            Progress::Active if self.total > 0 => format!(
-                "{}% of {} · {}/s",
-                (self.received.min(self.total) as u128 * 100 / self.total as u128),
-                size(self.total),
-                size(self.speed)
-            ),
-            Progress::Active => format!("{} · {}/s", size(self.received), size(self.speed)),
+    /// None while the size is unknown.
+    pub fn percent(&self) -> Option<u32> {
+        (self.total > 0)
+            .then(|| (self.received.min(self.total) as u128 * 100 / self.total as u128) as u32)
+    }
+
+    pub fn state(&self) -> String {
+        match self.progress {
+            Progress::Active => match self.percent() {
+                Some(percent) => {
+                    format!("{percent}% of {}, {}/s", size(self.total), size(self.speed))
+                }
+                None => format!("{}, {}/s", size(self.received), size(self.speed)),
+            },
             Progress::Done => size(self.received),
-            Progress::Canceled => "canceled".to_owned(),
+            Progress::Canceled => "Canceled".to_owned(),
             Progress::Failed(reason) => reason.to_owned(),
-        };
-        format!("{name} · {state}")
+        }
     }
 }
 
 fn size(bytes: u64) -> String {
-    const UNITS: [&str; 4] = ["KiB", "MiB", "GiB", "TiB"];
+    // Windows writes these binary units without the i.
+    const UNITS: [&str; 4] = ["KB", "MB", "GB", "TB"];
     if bytes < 1024 {
         return format!("{bytes} B");
     }
@@ -199,20 +203,17 @@ mod tests {
         assert_eq!(list.0.len(), 1);
         assert!(list.update(item(1, Progress::Failed("network"))));
         assert!(!list.update(item(1, Progress::Canceled)));
-        assert_eq!(list.get(1).unwrap().summary(), "file-1.zip · network");
+        assert_eq!(list.get(1).unwrap().state(), "network");
     }
 
     #[test]
-    fn summary_handles_unknown_and_exceeded_sizes() {
+    fn state_handles_unknown_and_exceeded_sizes() {
         let mut download = item(1, Progress::Active);
-        assert_eq!(
-            download.summary(),
-            "file-1.zip · 50% of 1.0 KiB · 2.0 KiB/s"
-        );
+        assert_eq!(download.state(), "50% of 1.0 KB, 2.0 KB/s");
         download.received = u64::MAX;
-        assert!(download.summary().contains("100%"));
+        assert_eq!(download.percent(), Some(100));
         download.total = 0;
         download.received = 5 << 20;
-        assert_eq!(download.summary(), "file-1.zip · 5.0 MiB · 2.0 KiB/s");
+        assert_eq!(download.state(), "5.0 MB, 2.0 KB/s");
     }
 }

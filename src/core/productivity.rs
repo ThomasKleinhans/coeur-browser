@@ -1,6 +1,10 @@
 use super::*;
 
 pub const MAX_WORKSPACES: usize = 6;
+/// Colors a workspace can have.
+pub const TINTS: usize = 6;
+/// Favourites shown at the top of the sidebar.
+pub const MAX_TILES: usize = 4;
 const MAX_ENTRIES: usize = 160;
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -9,6 +13,15 @@ pub struct Workspace {
     pub name: String,
     #[serde(default)]
     pub selected: Id,
+    /// None keeps the color that comes with the ID.
+    #[serde(default)]
+    pub color: Option<u8>,
+}
+
+impl Workspace {
+    pub fn tint(&self) -> usize {
+        self.color.map_or(self.id as usize, usize::from) % TINTS
+    }
 }
 
 pub(super) fn initial_workspaces() -> Vec<Workspace> {
@@ -16,6 +29,7 @@ pub(super) fn initial_workspaces() -> Vec<Workspace> {
         id: 0,
         name: "Personal".into(),
         selected: 0,
+        color: None,
     }]
 }
 
@@ -23,6 +37,12 @@ pub(super) fn initial_workspaces() -> Vec<Workspace> {
 pub struct PageRecord {
     pub url: String,
     pub title: String,
+    /// Last visit in seconds since 1970. Zero when unknown.
+    #[serde(default)]
+    pub time: u64,
+    /// A favourite shown at the top of the sidebar.
+    #[serde(default)]
+    pub tile: bool,
 }
 
 pub fn clean_label(input: &str, limit: usize) -> String {
@@ -75,17 +95,64 @@ impl Session {
         true
     }
 
-    pub fn add_workspace(&mut self, start: &str) -> bool {
+    /// Color of the shell for the selected tab's workspace.
+    pub fn tint(&self) -> usize {
+        let id = self.current_workspace();
+        self.workspaces
+            .iter()
+            .find(|w| w.id == id)
+            .map_or(0, Workspace::tint)
+    }
+
+    /// The first color no workspace uses yet.
+    pub fn free_tint(&self) -> usize {
+        (0..TINTS)
+            .find(|tint| self.workspaces.iter().all(|w| w.tint() != *tint))
+            .unwrap_or(0)
+    }
+
+    pub fn workspace_name(&self, id: Id) -> &str {
+        self.workspaces
+            .iter()
+            .find(|w| w.id == id)
+            .map_or("", |w| &w.name)
+    }
+
+    pub fn default_workspace_name(&self) -> String {
+        format!("Workspace {}", self.workspaces.len() + 1)
+    }
+
+    /// Adds a workspace without opening it. None when there are six already.
+    pub fn add_workspace(&mut self, name: &str, tint: usize) -> Option<Id> {
         if self.workspaces.len() == MAX_WORKSPACES {
-            return false;
+            return None;
         }
         let id = self.workspaces.iter().map(|w| w.id).max().unwrap_or(0) + 1;
+        let name = Some(clean_label(name, 32)).filter(|name| !name.is_empty());
         self.workspaces.push(Workspace {
             id,
-            name: format!("Workspace {}", self.workspaces.len() + 1),
+            name: name.unwrap_or_else(|| self.default_workspace_name()),
             selected: 0,
+            color: Some((tint % TINTS) as u8),
         });
-        self.open_workspace(id, start)
+        Some(id)
+    }
+
+    /// Moves the tabs, open or recently closed, to a neighbour and removes the
+    /// workspace. Returns that neighbour. The last workspace stays.
+    pub fn delete_workspace(&mut self, id: Id) -> Option<Id> {
+        let index = self.workspaces.iter().position(|w| w.id == id)?;
+        let neighbour = if index > 0 { index - 1 } else { 1 };
+        let target = self.workspaces.get(neighbour)?.id;
+        let closed = self.closed.iter_mut().map(|(_, tab)| tab);
+        for tab in self.tabs.iter_mut().chain(closed) {
+            if tab.workspace == id {
+                tab.workspace = target;
+            }
+        }
+        self.workspaces.remove(index);
+        self.select(self.active);
+        Some(target)
     }
 
     pub fn next_workspace(&self, step: isize) -> Id {
@@ -99,26 +166,27 @@ impl Session {
             .id
     }
 
-    pub fn move_active(&mut self, workspace: Id) {
-        let id = self.active;
+    /// The selected tab stays selected, so its workspace opens with it.
+    pub fn move_tab(&mut self, id: Id, workspace: Id) {
+        if !self.workspaces.iter().any(|w| w.id == workspace) {
+            return;
+        }
         if let Some(tab) = self.tabs.iter_mut().find(|t| t.id == id) {
             tab.workspace = workspace;
         }
-        self.select(id);
+        self.select(self.active);
     }
 
-    pub fn rename_workspace(&mut self, name: &str) {
+    pub fn rename_workspace(&mut self, id: Id, name: &str) {
         let name = clean_label(name, 32);
-        if !name.is_empty() {
-            let id = self.current_workspace();
-            if let Some(workspace) = self.workspaces.iter_mut().find(|w| w.id == id) {
-                workspace.name = name;
-            }
+        if !name.is_empty()
+            && let Some(workspace) = self.workspaces.iter_mut().find(|w| w.id == id)
+        {
+            workspace.name = name;
         }
     }
 
-    pub fn reorder_workspace(&mut self, offset: isize) {
-        let id = self.current_workspace();
+    pub fn reorder_workspace(&mut self, id: Id, offset: isize) {
         if let Some(index) = self.workspaces.iter().position(|w| w.id == id)
             && let Some(other) = index.checked_add_signed(offset)
             && other < self.workspaces.len()
@@ -127,8 +195,8 @@ impl Session {
         }
     }
 
-    pub fn reorder_tab(&mut self, offset: isize) {
-        let Some(index) = self.tabs.iter().position(|t| t.id == self.active) else {
+    pub fn reorder_tab(&mut self, id: Id, offset: isize) {
+        let Some(index) = self.tabs.iter().position(|t| t.id == id) else {
             return;
         };
         let tab = &self.tabs[index];
@@ -148,20 +216,26 @@ impl Session {
         }
     }
 
-    pub fn toggle_pin(&mut self) {
-        if let Some(tab) = self.tabs.iter_mut().find(|t| t.id == self.active) {
+    pub fn toggle_pin(&mut self, id: Id) {
+        if let Some(tab) = self.tabs.iter_mut().find(|t| t.id == id) {
             tab.pinned = !tab.pinned;
         }
     }
 
-    pub fn toggle_favorite(&mut self) {
-        let tab = self.active();
+    /// Adds or removes the page of a tab. A new favourite takes a free place in
+    /// the sidebar.
+    pub fn toggle_favorite(&mut self, id: Id) {
+        let Some(tab) = self.tabs.iter().find(|t| t.id == id) else {
+            return;
+        };
         if let Some(index) = self.favorites.iter().position(|entry| entry.url == tab.url) {
             self.favorites.remove(index);
-        } else {
+        } else if safe_url(&tab.url) {
             let entry = PageRecord {
                 url: tab.url.clone(),
                 title: tab.title.clone(),
+                time: 0,
+                tile: self.tiles().count() < MAX_TILES,
             };
             self.favorites.insert(0, entry);
             self.favorites.truncate(MAX_ENTRIES);
@@ -172,6 +246,26 @@ impl Session {
         self.favorites.iter().any(|entry| entry.url == url)
     }
 
+    pub fn tiles(&self) -> impl Iterator<Item = &PageRecord> {
+        self.favorites.iter().filter(|page| page.tile)
+    }
+
+    pub fn toggle_tile(&mut self, url: &str) {
+        let full = self.tiles().count() >= MAX_TILES;
+        if let Some(page) = self.favorites.iter_mut().find(|page| page.url == url) {
+            page.tile = !page.tile && !full;
+        }
+    }
+
+    /// Earlier versions showed the four most recent favourites.
+    pub(super) fn choose_tiles(&mut self) {
+        if !std::mem::replace(&mut self.tiles_chosen, true) {
+            for page in self.favorites.iter_mut().take(MAX_TILES) {
+                page.tile = true;
+            }
+        }
+    }
+
     pub fn record_visit(&mut self, tab: Id) {
         let Some(tab) = self.tabs.iter().find(|t| t.id == tab && !t.private) else {
             return;
@@ -179,6 +273,8 @@ impl Session {
         let entry = PageRecord {
             url: tab.url.clone(),
             title: tab.title.clone(),
+            time: now(),
+            tile: false,
         };
         self.history.retain(|old| old.url != entry.url);
         self.history.insert(0, entry);
@@ -202,6 +298,8 @@ impl Session {
             })
             && self.history.len() <= MAX_ENTRIES
             && self.favorites.len() <= MAX_ENTRIES
+            && self.tiles().count() <= MAX_TILES
+            && self.engine.valid()
             && self
                 .history
                 .iter()
@@ -220,31 +318,84 @@ mod tests {
         let mut session = Session::fresh(start);
         let personal = session.active;
         let reading = session.new_tab(start.to_owned());
-        session.toggle_pin();
+        session.toggle_pin(reading);
         assert_eq!(
             session.workspace_tabs().map(|t| t.id).collect::<Vec<_>>(),
             [reading, personal]
         );
 
-        assert!(session.add_workspace(start));
+        let added = session.add_workspace("", 3).unwrap();
+        assert!(session.open_workspace(added, start));
+        assert_eq!(session.tint(), 3);
         let work = session.active;
         let notes = session.new_tab("https://example.org/".to_owned());
-        session.rename_workspace("  Project  ");
+        session.rename_workspace(added, "  Project  ");
         assert_eq!(session.workspaces[1].name, "Project");
-        session.reorder_workspace(-1);
+        session.reorder_workspace(added, -1);
         assert_eq!(session.workspaces[0].id, 1);
         session.cycle(1);
         assert_eq!(session.active, work);
         assert!(session.open_workspace(0, start));
         assert_eq!(session.active, reading);
 
-        session.move_active(1);
+        session.move_tab(reading, 1);
         assert_eq!(session.current_workspace(), 1);
         session.close(reading);
         assert_eq!(session.reopen(), Some(reading));
         assert_eq!(session.active().workspace, 1);
         assert!(session.active().pinned);
         assert!(session.tabs.iter().any(|t| t.id == notes));
+        session.move_tab(notes, 0);
+        assert_eq!(session.active, reading);
+        session.move_tab(notes, 99);
+        assert!(session.valid());
+    }
+
+    #[test]
+    fn deleting_a_workspace_keeps_its_tabs() {
+        let start = "https://example.com/";
+        let mut session = Session::fresh(start);
+        assert_eq!(session.delete_workspace(0), None);
+        let work = session.add_workspace("Work", session.free_tint()).unwrap();
+        session.open_workspace(work, start);
+        let kept = session.active;
+        let closed = session.new_tab(start.to_owned());
+        session.close(closed);
+        assert_eq!(session.delete_workspace(work), Some(0));
+        assert_eq!((session.active, session.current_workspace()), (kept, 0));
+        assert_eq!(session.tabs.len(), 2);
+        assert!(session.valid());
+        assert_eq!(session.reopen(), Some(closed));
+        assert_eq!(session.current_workspace(), 0);
+        for _ in 1..MAX_WORKSPACES {
+            assert!(session.add_workspace("", session.free_tint()).is_some());
+        }
+        assert_eq!(session.add_workspace("", 0), None);
+        let mut tints: Vec<_> = session.workspaces.iter().map(Workspace::tint).collect();
+        tints.sort_unstable();
+        assert_eq!(tints, [0, 1, 2, 3, 4, 5]);
+    }
+
+    #[test]
+    fn four_favourites_at_most_stay_in_the_sidebar() {
+        let mut session = Session::fresh("https://example.com/");
+        for index in 0..6 {
+            let tab = session.new_tab(format!("https://example.org/{index}"));
+            session.toggle_favorite(tab);
+        }
+        assert_eq!(session.tiles().count(), MAX_TILES);
+        session.toggle_tile("https://example.org/5");
+        assert_eq!(session.tiles().count(), MAX_TILES);
+        session.toggle_tile("https://example.org/0");
+        session.toggle_tile("https://example.org/5");
+        assert!(session.tiles().any(|p| p.url.ends_with("/5")));
+        // A session from an earlier version keeps the tiles it showed.
+        for page in &mut session.favorites {
+            page.tile = false;
+        }
+        session.tiles_chosen = false;
+        session.choose_tiles();
+        assert_eq!(session.tiles().count(), MAX_TILES);
         assert!(session.valid());
     }
 
@@ -255,11 +406,10 @@ mod tests {
         let mut session: Session = serde_json::from_str(legacy).unwrap();
         assert!(session.valid());
         assert_eq!(session.current_workspace(), 0);
-        let work = session.add_workspace(start);
-        assert!(work);
-        session.rename_workspace("Office");
+        let work = session.add_workspace("Office", 4).unwrap();
+        assert!(session.open_workspace(work, start));
         session.compact = true;
-        session.toggle_favorite();
+        session.toggle_favorite(session.active);
         session.record_visit(session.active);
         let closed = session.new_tab("https://example.org/".to_owned());
         session.close(closed);
@@ -270,6 +420,7 @@ mod tests {
         assert!(restored.compact);
         assert!(restored.favorite(start));
         assert_eq!(restored.history[0].url, start);
+        assert!(restored.history[0].time > 0);
         assert_eq!(restored.reopen(), Some(closed));
         assert_eq!(restored.active().workspace, 1);
     }

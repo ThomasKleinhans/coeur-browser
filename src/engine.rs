@@ -1,7 +1,7 @@
 //! CEF owns these handlers. Only copied values leave the UI-thread callbacks,
 //! so queued events never retain a browser, a frame or a borrowed CEF string.
 use crate::{
-    core::{Download, Id, Permission, safe_url},
+    core::{Download, Failure, FailureKind, Id, Permission, safe_url},
     ui::event,
 };
 use cef::*;
@@ -19,7 +19,8 @@ pub use permissions::{answer, forget_site};
 pub use quiet::{app, set_preferences};
 
 pub enum Event {
-    Interaction,
+    /// Input in the page. True when it may have been typed text.
+    Interaction(bool),
     /// A new main document replaced the previous one.
     Document,
     /// DevTools message ID and scroll offset in CSS pixels.
@@ -28,7 +29,12 @@ pub enum Event {
     Address(String),
     Title(String),
     Loading(bool, bool, bool),
-    Error(String),
+    /// Something was refused. The page itself is fine.
+    Notice(String),
+    Failed(Failure),
+    /// Matches of the search in the page, the current one, and whether the
+    /// count is final.
+    Found(i32, i32, bool),
     Popup(String),
     Download(Download),
     Permission {
@@ -58,6 +64,8 @@ wrap_client! {
         fn request_handler(&self) -> Option<RequestHandler> { Some(Navigation::new(self.id)) }
         fn permission_handler(&self) -> Option<PermissionHandler> { Some(Permissions::new(self.id)) }
         fn download_handler(&self) -> Option<DownloadHandler> { Some(Transfers::new(self.id)) }
+        fn focus_handler(&self) -> Option<FocusHandler> { Some(Focus::new()) }
+        fn find_handler(&self) -> Option<FindHandler> { Some(Finder::new(self.id)) }
     }
 }
 
@@ -73,7 +81,7 @@ wrap_input_handler! {
             if input.is_some_and(|key| key.type_ == KeyEventType::CHAR
                 || (key.type_ != KeyEventType::KEYUP
                     && context.is_none_or(|ctx| ctx.focus_on_editable_field != 0))) {
-                event(self.id, Event::Interaction);
+                event(self.id, Event::Interaction(true));
             }
             0
         }
@@ -82,7 +90,7 @@ wrap_input_handler! {
             &self, _browser: Option<&mut Browser>, input: Option<&MouseInputEvent>,
         ) -> i32 {
             if input.is_some_and(|mouse| mouse.type_ == MouseInputEventType::DOWN) {
-                event(self.id, Event::Interaction);
+                event(self.id, Event::Interaction(false));
             }
             0
         }
@@ -93,7 +101,7 @@ wrap_input_handler! {
             if input.is_some_and(|gesture| matches!(gesture.type_,
                 GestureInputEventType::TAP_DOWN | GestureInputEventType::TAP
                 | GestureInputEventType::LONG_PRESS | GestureInputEventType::DOUBLE_TAP)) {
-                event(self.id, Event::Interaction);
+                event(self.id, Event::Interaction(false));
             }
             0
         }
@@ -114,7 +122,7 @@ fn popup(id: Id, target: Option<&CefString>, disposition: WindowOpenDisposition,
     {
         event(id, Event::Popup(url));
     } else {
-        event(id, Event::Error("Pop-up blocked".into()));
+        event(id, Event::Notice("Pop-up blocked".into()));
     }
 }
 
@@ -175,7 +183,7 @@ wrap_request_handler! {
             request: Option<&mut Request>, _gesture: i32, _redirect: i32,
         ) -> i32 {
             if request.as_ref().is_none_or(|r| CefString::from(&r.method()).to_string() != "GET") {
-                event(self.id, Event::Interaction);
+                event(self.id, Event::Interaction(true));
             }
             if frame.is_some_and(|f| f.is_main() == 0) {
                 return 0;
@@ -185,7 +193,7 @@ wrap_request_handler! {
                 blocking::page_changed(self.id, url);
                 return 0;
             }
-            event(self.id, Event::Error("Navigation blocked".into()));
+            event(self.id, Event::Notice("Coeur opens HTTP and HTTPS addresses only".into()));
             1
         }
 
@@ -220,7 +228,7 @@ wrap_display_handler! {
 
         fn on_fullscreen_mode_change(&self, _browser: Option<&mut Browser>, fullscreen: i32) {
             if fullscreen != 0 {
-                event(self.id, Event::Interaction);
+                event(self.id, Event::Interaction(false));
             }
         }
 
@@ -269,8 +277,46 @@ wrap_load_handler! {
                 if let Some(url) = failed_url.map(ToString::to_string).filter(|url| safe_url(url)) {
                     event(self.id, Event::Address(url));
                 }
-                event(self.id, Event::Error(load_error(code)));
+                event(self.id, Event::Failed(load_error(code)));
             }
+        }
+    }
+}
+
+thread_local! { static KEYBOARD_HELD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
+
+/// Keeps the keyboard away from the pages while a panel is open. A new page
+/// asks for it as soon as Chromium has created it.
+pub fn hold_keyboard(held: bool) {
+    KEYBOARD_HELD.set(held);
+}
+
+// A page that loads must not take the keyboard from the field being typed in.
+// The shell gives it to the page when a navigation is asked for.
+wrap_focus_handler! {
+    struct Focus {}
+    impl FocusHandler {
+        fn on_got_focus(&self, _browser: Option<&mut Browser>) {
+                if KEYBOARD_HELD.get() {
+                    crate::ui::command(crate::core::Command::KeepKeyboard);
+                }
+            }
+        fn on_set_focus(&self, _browser: Option<&mut Browser>, source: FocusSource) -> i32 {
+            {
+                i32::from(source == FocusSource::NAVIGATION || KEYBOARD_HELD.get())
+            }
+        }
+    }
+}
+
+wrap_find_handler! {
+    struct Finder { id: Id }
+    impl FindHandler {
+        fn on_find_result(
+            &self, _browser: Option<&mut Browser>, _identifier: i32, count: i32,
+            _selection: Option<&Rect>, active: i32, last: i32,
+        ) {
+            event(self.id, Event::Found(count, active, last != 0));
         }
     }
 }
@@ -333,27 +379,45 @@ pub fn erase_network_data() {
     }
 }
 
-fn load_error(code: Errorcode) -> String {
-    let cause = match code {
-        Errorcode::NAME_NOT_RESOLVED => "Site not found. Check the address.",
-        Errorcode::INTERNET_DISCONNECTED => "No internet connection.",
-        Errorcode::CONNECTION_REFUSED => "The site refused the connection.",
+fn load_error(code: Errorcode) -> Failure {
+    let kind = match code {
+        Errorcode::NAME_NOT_RESOLVED => FailureKind::NotFound,
+        Errorcode::INTERNET_DISCONNECTED => FailureKind::Offline,
+        Errorcode::CONNECTION_REFUSED => FailureKind::Refused,
         Errorcode::TIMED_OUT | Errorcode::CONNECTION_TIMED_OUT | Errorcode::DNS_TIMED_OUT => {
-            "The site took too long to respond."
+            FailureKind::Slow
         }
-        Errorcode::CERT_COMMON_NAME_INVALID
-        | Errorcode::CERT_DATE_INVALID
-        | Errorcode::CERT_AUTHORITY_INVALID => {
-            "The site's certificate is not valid. The connection is not secure."
+        // Chromium numbers certificate problems from -200 to -299.
+        _ if (-299..=-200).contains(&(sys::cef_errorcode_t::from(code) as i32)) => {
+            FailureKind::Insecure
         }
-        _ => return format!("The page did not load ({code:?})."),
+        _ => FailureKind::Other,
     };
-    cause.to_owned()
+    Failure {
+        kind,
+        code: format!("{:?}", sys::cef_errorcode_t::from(code)),
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn load_errors_name_their_cause_and_keep_the_code() {
+        let kind = |code| load_error(code).kind;
+        assert_eq!(kind(Errorcode::NAME_NOT_RESOLVED), FailureKind::NotFound);
+        for code in [
+            Errorcode::CERT_AUTHORITY_INVALID,
+            Errorcode::CERT_REVOKED,
+            Errorcode::CERT_WEAK_KEY,
+        ] {
+            assert_eq!(kind(code), FailureKind::Insecure);
+        }
+        let other = load_error(Errorcode::EMPTY_RESPONSE);
+        assert_eq!(other.kind, FailureKind::Other);
+        assert_eq!(other.code, "ERR_EMPTY_RESPONSE");
+    }
 
     #[test]
     fn scroll_offset_accepts_only_a_complete_layout_reply() {

@@ -55,8 +55,9 @@ fn tick(shell: &mut Shell, phase: u32) {
         10 if rules == 1 => (vec![page("ask?location-4")], 11, 100),
         // Leaving the page withdraws its question.
         11 if asked => (vec![page("store")], 12, 800),
-        12 if ready && !asked => (vec![EraseData, page("read?kept")], 13, 1000),
-        13 if ready => (vec![Settings, EraseData, EraseData], 14, 800),
+        // Asking is not enough to erase.
+        12 if ready && !asked => (vec![Show(Popup::Erase), page("read?kept")], 13, 1000),
+        13 if ready => (vec![EraseAll(true), Erase], 14, 800),
         14 if rules == 0 && shell.session.history.is_empty() => {
             (vec![page("read?erased")], 15, 1000)
         }

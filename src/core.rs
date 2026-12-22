@@ -6,22 +6,33 @@ use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use url::Url;
 
+mod clock;
 mod downloads;
 mod permissions;
 mod productivity;
-pub use downloads::{Download, Downloads, Progress, VISIBLE_DOWNLOADS, file_name};
+mod search;
+mod view;
+pub use crate::policy::Limits;
+pub use clock::{Moment, now};
+pub use downloads::{Download, Downloads, Progress, file_name};
 pub use permissions::{Answer, Permission, SiteRule, origin, permission_question};
-pub use productivity::{MAX_WORKSPACES, PageRecord, Workspace, clean_label};
+pub use productivity::{MAX_TILES, MAX_WORKSPACES, PageRecord, TINTS, Workspace, clean_label};
+pub use search::{Engine, Hit, HitKind, find, suggest};
+pub use view::{
+    Choice, Failure, FailureKind, Field, Key, Page, Popup, Section, TabAct, Zoom, zoom_level,
+    zoom_percent,
+};
 
 pub type Id = u64;
 
-#[derive(Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Command {
     New,
     NewPrivate,
     Select(Id),
     Close,
     Reopen,
+    ReopenClosed(Id),
     Next,
     Previous,
     Back,
@@ -29,43 +40,74 @@ pub enum Command {
     Reload,
     Print,
     Stop,
-    Focus,
     Go(String),
-    AllowSleep,
-    Sleep,
-    Protect,
-    Settings,
-    ToggleTheme,
-    CloseTab(Id),
-    Workspace(Id),
-    NewWorkspace,
-    CycleWorkspace(isize),
-    MoveWorkspace,
-    RenameWorkspace(String),
-    ReorderWorkspace(isize),
-    ReorderTab(isize),
-    Pin,
-    Favorite,
-    Compact,
-    Palette,
-    PaletteQuery(String),
-    PaletteMode(String),
-    PaletteRun(String),
+    Zoom(Zoom),
     OpenSaved(String),
     OpenFavorite(String),
-    AddressBlur,
-    FocusPage,
-    Menu,
-    Downloads,
+    /// Acts on the selected tab.
+    Active(TabAct),
+    Tab(Id, TabAct),
+    CloseTab(Id),
+
+    Show(Popup),
+    Dismiss,
+    OpenPage(Page),
+    ClosePage,
+    Find,
+    FindStep(bool),
+    CloseFind,
+    Typed(Field, String),
+    /// Enter in a field, with Shift.
+    Enter(Field, bool),
+    Key(Key),
+    /// Opens the list of a setting.
+    Choose(Choice),
+    /// Picks one of its entries.
+    Chosen(Choice, usize),
+    /// A right click, in screen coordinates.
+    Context(i32, i32),
+    /// The wheel turned at a point of the screen, by a number of pixels.
+    Wheel(i32, i32, i32),
+    /// A page took the keyboard while a panel was open.
+    KeepKeyboard,
+    /// A control received the focus.
+    Focused,
+    CloseToast(u64),
+
+    Workspace(Id),
+    CycleWorkspace(isize),
+    CreateWorkspace,
+    EditWorkspace,
+    Tint(usize),
+    ShiftWorkspace(Id, isize),
+    DeleteWorkspace(Id),
+
+    SetTheme(Theme),
+    ToggleTheme,
+    ToggleSidebar,
+    DeleteFavorite(String),
+    ToggleTile(String),
+    DeleteVisit(String),
+    DeleteClosed(Id),
+    /// Lengthens the history shown.
+    ShowOlder,
+
     CancelDownload(u32),
     ShowDownload(u32),
     ClearDownloads,
+    DiscardDownloads,
+
     Permission(Answer),
     ResetSite,
-    EraseHistory,
-    EraseData,
-    AllowAds,
+    ForgetSite(String),
+    ToggleAds,
+    BlockAdsAgain(String),
     ToggleBlocking,
+    /// Chooses what the dialog erases: everything, or only the history.
+    EraseAll(bool),
+    Erase,
+
+    OpenLicences,
     MinimizeWindow,
     MaximizeWindow,
     CloseWindow,
@@ -78,6 +120,9 @@ pub struct Tab {
     pub title: String,
     #[serde(default)]
     pub protected: bool,
+    /// The user lets this tab sleep by itself. Never together with `protected`.
+    #[serde(default)]
+    pub auto_sleep: bool,
     #[serde(default)]
     pub workspace: Id,
     #[serde(default)]
@@ -85,6 +130,9 @@ pub struct Tab {
     /// Reading position in CSS pixels, kept while the page sleeps.
     #[serde(default)]
     pub position: Option<[i32; 2]>,
+    /// When the tab was closed, in seconds since 1970.
+    #[serde(default)]
+    pub closed_at: u64,
     /// Lives in memory only. `Session::stored` leaves these tabs out.
     #[serde(skip)]
     pub private: bool,
@@ -139,6 +187,13 @@ pub struct Session {
     pub blocking_off: bool,
     #[serde(default)]
     pub compact: bool,
+    #[serde(default)]
+    pub engine: Engine,
+    #[serde(default)]
+    pub limits: crate::policy::Limits,
+    /// False in sessions saved before favourites had a place in the sidebar.
+    #[serde(default)]
+    pub(super) tiles_chosen: bool,
     next_id: Id,
     #[serde(default)]
     closed: VecDeque<(usize, Tab)>,
@@ -147,7 +202,6 @@ pub struct Session {
 const SESSION_FILE: &str = "tabs.dat";
 const MAX_SESSION_BYTES: u64 = 8 * 1024 * 1024;
 const MAX_RECENTLY_CLOSED: usize = 32;
-const DEFAULT_SEARCH: &str = "https://duckduckgo.com/?q={query}";
 static TEMP_FILE_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
 impl Session {
@@ -163,6 +217,9 @@ impl Session {
             ads_allowed: Vec::new(),
             blocking_off: false,
             compact: false,
+            engine: Engine::default(),
+            limits: Default::default(),
+            tiles_chosen: true,
             next_id: 1,
             closed: VecDeque::new(),
         };
@@ -190,6 +247,7 @@ impl Session {
             return Err("Session contains invalid tab data".to_owned());
         }
         session.select(session.active);
+        session.choose_tiles();
         Ok(session)
     }
 
@@ -244,7 +302,9 @@ impl Session {
             && self.valid_productivity()
             && self.valid_permissions()
             && self.tabs.iter().all(|tab| {
-                tab.id > 0 && tab.id < self.next_id && ids.insert(tab.id) && safe_url(&tab.url)
+                tab.id > 0 && tab.id < self.next_id && ids.insert(tab.id)
+                    // A private tab has no address before its first page.
+                    && (safe_url(&tab.url) || (tab.private && tab.url.is_empty()))
             })
             && self.closed.iter().all(|(_, tab)| ids.insert(tab.id))
             && if self.tabs.is_empty() {
@@ -258,6 +318,7 @@ impl Session {
         self.new_in_workspace(url, self.current_workspace())
     }
 
+    /// An empty address opens the start page of private tabs.
     pub fn new_private_tab(&mut self, url: String) -> Id {
         let id = self.new_tab(url);
         if let Some(tab) = self.tabs.last_mut() {
@@ -278,9 +339,11 @@ impl Session {
             url,
             title: String::new(),
             protected: false,
+            auto_sleep: false,
             workspace,
             pinned: false,
             position: None,
+            closed_at: 0,
             private: false,
         });
         self.select(id);
@@ -302,7 +365,8 @@ impl Session {
         let Some(index) = self.tabs.iter().position(|tab| tab.id == id) else {
             return;
         };
-        let removed = self.tabs.remove(index);
+        let mut removed = self.tabs.remove(index);
+        removed.closed_at = now();
         let workspace = removed.workspace;
         if !removed.private {
             self.closed.push_back((index, removed));
@@ -349,6 +413,22 @@ impl Session {
         Some(id)
     }
 
+    /// Tabs that can be reopened, most recent first.
+    pub fn recently_closed(&self) -> impl Iterator<Item = &Tab> {
+        self.closed.iter().rev().map(|(_, tab)| tab)
+    }
+
+    pub fn reopen_closed(&mut self, id: Id) -> Option<Id> {
+        let index = self.closed.iter().position(|(_, tab)| tab.id == id)?;
+        let entry = self.closed.remove(index)?;
+        self.closed.push_back(entry);
+        self.reopen()
+    }
+
+    pub fn forget_closed(&mut self, id: Id) {
+        self.closed.retain(|(_, tab)| tab.id != id);
+    }
+
     pub fn cycle(&mut self, delta: isize) {
         let order: Vec<_> = self.workspace_tabs().map(|t| t.id).collect();
         if let Some(index) = order.iter().position(|id| *id == self.active) {
@@ -386,12 +466,22 @@ pub fn safe_url(value: &str) -> bool {
     parse_web_url(value).is_some()
 }
 
-pub fn resolve(input: &str) -> Result<String, String> {
+pub fn resolve(input: &str, engine: &Engine) -> Result<String, String> {
     resolve_with_search(input, || match std::env::var("COEUR_BROWSER_SEARCH") {
         Ok(template) => Ok(template),
-        Err(std::env::VarError::NotPresent) => Ok(DEFAULT_SEARCH.to_owned()),
+        Err(std::env::VarError::NotPresent) => Ok(engine.template().to_owned()),
         Err(_) => Err("Search URL is unreadable".to_owned()),
     })
+}
+
+/// Whether the text names a web address and would not start a search.
+pub fn is_address(input: &str) -> bool {
+    resolve_with_search(input, || Err(String::new())).is_ok()
+}
+
+/// Whether `template` can be used as a search address.
+pub fn valid_search(template: &str) -> bool {
+    resolve_with_search("two words", || Ok(template.to_owned())).is_ok()
 }
 
 fn resolve_with_search(
@@ -539,6 +629,12 @@ mod tests {
         assert_eq!((stored.tabs.len(), stored.active), (0, 0));
         session.close(private);
         assert!(!session.has_private_tabs());
+        let empty = session.new_private_tab(String::new());
+        assert!(session.valid());
+        session.tabs[0].private = false;
+        assert!(!session.valid());
+        session.tabs[0].private = true;
+        session.close(empty);
         assert_eq!(session.reopen(), Some(normal));
         assert_eq!(session.reopen(), None);
     }

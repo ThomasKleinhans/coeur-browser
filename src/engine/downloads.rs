@@ -30,7 +30,7 @@ pub(super) fn browser_closed(id: Id) {
 }
 
 fn refuse(id: Id, reason: &str) {
-    event(id, Event::Error(reason.into()));
+    event(id, Event::Notice(reason.into()));
 }
 
 wrap_download_handler! {
@@ -39,7 +39,7 @@ wrap_download_handler! {
         fn can_download(
             &self, _browser: Option<&mut Browser>, _url: Option<&CefString>, _method: Option<&CefString>,
         ) -> i32 {
-            event(self.id, Event::Interaction);
+            event(self.id, Event::Interaction(false));
             if CHOOSING.get().is_some() {
                 refuse(self.id, "Download blocked: choose where to save the previous file first.");
                 return 0;
@@ -118,19 +118,17 @@ fn failure(reason: DownloadInterruptReason) -> Option<&'static str> {
         DownloadInterruptReason::NONE
         | DownloadInterruptReason::USER_CANCELED
         | DownloadInterruptReason::USER_SHUTDOWN => return None,
-        DownloadInterruptReason::FILE_NO_SPACE => "failed: the disk is full",
-        DownloadInterruptReason::FILE_ACCESS_DENIED => {
-            "failed: Windows refused access to the folder"
-        }
-        DownloadInterruptReason::FILE_NAME_TOO_LONG => "failed: the file name is too long",
-        DownloadInterruptReason::FILE_TOO_LARGE => "failed: the file is too large for this disk",
+        DownloadInterruptReason::FILE_NO_SPACE => "The disk is full",
+        DownloadInterruptReason::FILE_ACCESS_DENIED => "Windows refused access to the folder",
+        DownloadInterruptReason::FILE_NAME_TOO_LONG => "The file name is too long",
+        DownloadInterruptReason::FILE_TOO_LARGE => "The file is too large for this disk",
         DownloadInterruptReason::FILE_VIRUS_INFECTED
         | DownloadInterruptReason::FILE_BLOCKED
-        | DownloadInterruptReason::FILE_SECURITY_CHECK_FAILED => "blocked by Windows security",
+        | DownloadInterruptReason::FILE_SECURITY_CHECK_FAILED => "Blocked by Windows security",
         DownloadInterruptReason::NETWORK_FAILED
         | DownloadInterruptReason::NETWORK_TIMEOUT
         | DownloadInterruptReason::NETWORK_DISCONNECTED
-        | DownloadInterruptReason::NETWORK_SERVER_DOWN => "failed: the connection was lost",
-        _ => "failed: the server or the disk interrupted it",
+        | DownloadInterruptReason::NETWORK_SERVER_DOWN => "The connection was lost",
+        _ => "The server or the disk interrupted it",
     })
 }

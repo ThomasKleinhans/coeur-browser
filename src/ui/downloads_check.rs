@@ -29,7 +29,7 @@ pub(super) fn start() {
 fn tick(shell: &mut Shell, phase: u32, seen: u64) {
     use Command::*;
     let latest = shell.downloads.visible().max_by_key(|d| d.id).cloned();
-    let summary = latest.as_ref().map(Download::summary).unwrap_or_default();
+    let summary = latest.as_ref().map(Download::state).unwrap_or_default();
     shell.window.set_title(Some(&CefString::from(
         format!("Download step {phase}: {summary}").as_str(),
     )));
@@ -40,10 +40,10 @@ fn tick(shell: &mut Shell, phase: u32, seen: u64) {
     let id = latest.as_ref().map_or(0, |d| d.id);
     let tab = shell.session.active;
     let (commands, next) = match phase {
-        0 => (vec![Downloads, page("get?fast")], 1),
+        0 => (vec![Show(Popup::Downloads), page("get?fast")], 1),
         1 if progress == Some(&Progress::Done) => (vec![page("get?slow")], 2),
         // A tab that is downloading must not sleep.
-        2 if running && received > 0 => (vec![New, Select(tab), Sleep, Sleep], 3),
+        2 if running && received > 0 => (vec![New, Select(tab), Active(TabAct::Sleep)], 3),
         3 if running && !shell.asleep.contains_key(&tab) => (vec![CloseTab(tab)], 4),
         // The first request only warns. The second one cancels the transfer.
         4 if running && shell.live.contains_key(&tab) && received > seen => {
@@ -58,9 +58,12 @@ fn tick(shell: &mut Shell, phase: u32, seen: u64) {
             (vec![ClearDownloads, page("get?slow")], 7)
         }
         7 if running => (vec![CloseWindow], 8),
-        // The first request only warns.
-        8 if running && shell.discard_downloads && shell.shutdown_request.is_none() => {
-            (vec![CloseWindow], 9)
+        // The first request only asks.
+        8 if running
+            && shell.open.popup == Some(Popup::Quit)
+            && shell.shutdown_request.is_none() =>
+        {
+            (vec![DiscardDownloads], 9)
         }
         _ => {
             schedule(phase, seen, 50);

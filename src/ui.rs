@@ -11,13 +11,19 @@ mod privacy_check;
 mod private_check;
 mod resources;
 #[cfg(feature = "tab-smoke")]
+mod scenes;
+#[cfg(feature = "tab-smoke")]
 mod smoke;
+mod views;
 mod wake;
 #[cfg(feature = "tab-smoke")]
 mod wake_check;
 use crate::{
-    controls::{Controls, PageState, TabItem, site},
-    core::{self, Answer, Command, Download, Downloads, Id, Progress, Session},
+    controls::{Controls, Open, Status, TabItem, site},
+    core::{
+        self, Answer, Command, Download, Downloads, Failure, FailureKind, Id, Popup, Progress,
+        Session, TabAct,
+    },
     engine::{self, Event},
 };
 use cef::*;
@@ -44,6 +50,8 @@ enum Message {
     Destroyed,
     ThemeChanged,
     WindowGeometry,
+    /// A short message has been shown long enough.
+    Expired(u64),
 }
 
 wrap_task! {
@@ -72,13 +80,13 @@ pub fn command(cmd: Command) {
 fn invalidates_sleep(event: &Event) -> bool {
     matches!(
         event,
-        Event::Interaction
+        Event::Interaction(_)
             | Event::Document
             | Event::Capture(_)
             | Event::Loading(true, ..)
             | Event::Address(_)
             | Event::Crashed
-            | Event::Error(_)
+            | Event::Failed(_)
     )
 }
 
@@ -220,7 +228,7 @@ struct Live {
     loading: bool,
     back: bool,
     forward: bool,
-    notice: String,
+    failure: Option<Failure>,
     restore: Option<wake::Restore>,
     request: Option<Request>,
 }
@@ -231,7 +239,6 @@ struct Request {
     origin: String,
     own: bool,
     wanted: Vec<core::Permission>,
-    question: String,
     /// When the question last came into view.
     shown: std::time::Instant,
 }
@@ -253,12 +260,18 @@ struct Shell {
     discard_downloads: bool,
     /// Tab whose close request was held back because it is downloading.
     closing_source: Option<Id>,
-    confirm_erase: bool,
     retiring: HashSet<Id>,
     pending_selection: Option<Id>,
     shutdown_request: Option<Id>,
     destroyed: bool,
-    error: String,
+    /// Panels, pages of the browser and messages.
+    open: Open,
+    messages: u64,
+    /// Tab that goes to the workspace being created.
+    moving: Option<Id>,
+    /// The page takes the keyboard after the next paint.
+    to_page: Cell<bool>,
+    asked_to_sleep: Option<Id>,
 }
 
 impl Shell {
@@ -266,8 +279,11 @@ impl Shell {
         self.selection_changed();
         let id = self.session.active;
         self.pending_selection = self.retiring.contains(&id).then_some(id);
-        self.error.clear();
-        if !self.wake(id) && !self.live.contains_key(&id) && !self.retiring.contains(&id) {
+        self.leave_page();
+        // A private tab has no renderer before its first address.
+        let start = self.session.active().url.is_empty();
+        if !start && !self.wake(id) && !self.live.contains_key(&id) && !self.retiring.contains(&id)
+        {
             let restore = self.take_restore(id);
             let private = self.session.active().private;
             if private && self.private.is_none() {
@@ -308,7 +324,7 @@ impl Shell {
                             loading: true,
                             back: false,
                             forward: false,
-                            notice: String::new(),
+                            failure: None,
                             restore,
                             request: None,
                         },
@@ -318,74 +334,59 @@ impl Shell {
                 }
             }
         }
-        for (&key, page) in &self.live {
-            View::from(&page.view).set_visible(i32::from(key == id));
-        }
+        self.arrange();
         self.controls.content.invalidate_layout();
         self.window.layout();
-        if let Some(page) = self.live.get(&id) {
-            View::from(&page.view).request_focus();
-        } else {
-            self.error = if self.retiring.contains(&id) {
-                "The previous page is still closing"
+        if self.live.contains_key(&id) {
+            self.to_page.set(true);
+        } else if !start {
+            self.say(if self.retiring.contains(&id) {
+                "The previous page is still closing."
             } else {
                 "Could not open the page. Reload to try again."
-            }
-            .into();
+            });
         }
         self.paint();
     }
 
+    /// Shows the selected web page unless a page of the browser covers it.
+    fn arrange(&self) {
+        let covered = Controls::covered(&self.status());
+        for (&key, page) in &self.live {
+            let shown = i32::from(key == self.session.active && !covered);
+            let view = View::from(&page.view);
+            if view.is_visible() != shown {
+                view.set_visible(shown);
+            }
+        }
+    }
+
     fn apply_theme(&self, force: bool) {
-        self.controls.apply_theme(
-            &self.window,
-            self.session.theme,
-            self.session.current_workspace(),
-            force,
-        );
+        self.controls
+            .apply_theme(&self.window, &self.session, force);
     }
 
     fn paint(&self) {
-        let tab = self.session.active();
-        let tabs: Vec<_> = self
+        let tabs: Vec<TabItem> = self
             .session
             .workspace_tabs()
-            .map(|t| TabItem {
-                id: t.id,
-                label: self.tab_label(t),
-                site: site(&t.url),
-            })
+            .map(|t| self.tab_item(t))
             .collect();
-        let page = self.live.get(&tab.id);
-        let mut status = page.map_or("", |p| p.notice.as_str());
-        if !self.error.is_empty() {
-            status = &self.error;
-        }
-        let warning = self.resource_summary();
-        if let Some(text) = warning {
-            status = text;
-        }
         self.apply_theme(false);
         self.controls.fit(&self.window, self.session.compact);
-        self.controls.update(
-            &self.window,
-            &tabs,
-            &PageState {
-                status,
-                loading: page.is_some_and(|p| p.loading),
-                back: page.is_some_and(|p| p.back),
-                forward: page.is_some_and(|p| p.forward),
-                question: page
-                    .and_then(|p| p.request.as_ref())
-                    .map(|r| r.question.as_str()),
-                confirm_erase: self.confirm_erase,
-                blocked: engine::blocked_count(tab.id),
-            },
-            &self.session,
-        );
-        self.controls.show_downloads(&self.downloads);
+        let status = self.status();
+        self.arrange();
+        // The list needs its height before it can follow the selection.
         self.window.layout();
-        self.controls.update_geometry(&self.window);
+        self.controls.update(&tabs, &status);
+        self.window.layout();
+        let changed = self.controls.update_above(&self.window, &status);
+        // Chromium moves the focus later, so it is asked for only when nothing
+        // that takes the keyboard has just opened.
+        let asked = self.to_page.take();
+        if (changed || asked) && self.open.popup.is_none() && self.open.find.is_none() {
+            self.focus_page();
+        }
     }
 
     fn stop_downloads(&mut self, tab: Id) {
@@ -415,6 +416,7 @@ impl Shell {
             }
         }
         let active = item.progress == Progress::Active;
+        let known = item.id;
         let notice = match item.progress {
             Progress::Active => format!("Downloading {}", item.name),
             Progress::Done => format!("Downloaded {}", item.name),
@@ -426,14 +428,25 @@ impl Shell {
         } else {
             self.sources.remove(&item.id);
         }
-        if self.downloads.update(item) {
-            if self.downloads.active() == 0 {
-                self.discard_downloads = false;
+        let done = item.progress == Progress::Done;
+        let changed = self.downloads.update(item);
+        if self.downloads.active() == 0 {
+            self.discard_downloads = false;
+            if self.open.popup == Some(Popup::Quit) {
+                self.open.popup = None;
             }
-            self.error = core::clean_label(&notice, 160);
+        }
+        let listed = self.open.popup == Some(Popup::Downloads);
+        if changed && !listed {
+            let action = if done {
+                ("Show in folder", Command::ShowDownload(known))
+            } else {
+                ("Details", Command::Show(Popup::Downloads))
+            };
+            self.message(core::clean_label(&notice, 160), Some(action));
+        }
+        if changed || matches!(self.open.popup, Some(Popup::Downloads | Popup::Quit)) {
             self.paint();
-        } else if self.controls.show_downloads(&self.downloads) {
-            self.window.layout();
         }
     }
 
@@ -445,7 +458,7 @@ impl Shell {
                 self.resources.closed(id);
                 self.asleep.remove(&id);
                 if self.live.remove(&id).is_some() && !EXIT.get() {
-                    self.error = "The page closed. Reload to try again.".into();
+                    self.say("The page closed. Reload to try again.");
                     self.paint();
                 }
                 if !EXIT.get()
@@ -463,21 +476,21 @@ impl Shell {
                 self.paint();
             }
             Message::WindowGeometry => self.paint(),
+            Message::Expired(message) => self.expire(message),
             Message::Startup => {
                 let quiet = engine::set_preferences();
+                self.watch_input();
                 self.window.layout();
                 self.show();
                 if !quiet {
-                    self.error = "Chromium may keep its own browsing history. Erase browsing data to remove it.".into();
+                    self.say("Chromium may keep its own browsing history. Erase browsing data to remove it.");
                     self.paint();
                 }
             }
             Message::Shutdown => {
-                // Closing would cancel transfers. The second request confirms.
+                // Closing would cancel transfers. Ask first.
                 if self.downloads.active() > 0 && !self.discard_downloads {
-                    self.discard_downloads = true;
-                    self.error =
-                        "Downloads are in progress. Close again to cancel them and quit.".into();
+                    self.open.popup = Some(Popup::Quit);
                     self.paint();
                 } else {
                     self.shutdown();
@@ -501,8 +514,7 @@ impl Shell {
                         self.shutdown_request = None;
                         self.shutdown();
                     } else if let Some(reason) = sleep {
-                        self.resources.sleeping.insert(id, reason);
-                        self.resources.last_reason = Some(reason);
+                        self.fell_asleep(id, reason);
                         if self.shutdown_request.is_none() {
                             if self.session.active == id {
                                 self.show();
@@ -565,7 +577,6 @@ impl Shell {
         // A Ready callback authorizes tearing down just this view. Do not
         // ask the same host to close twice after intercepting DoClose.
         self.pending_selection = None;
-        self.resources.confirm = None;
         // Sleeping views cannot veto. Close them first, through the same path.
         if let Some(id) = self.asleep.keys().next().copied()
             && let Some(page) = self.asleep.remove(&id)
@@ -616,254 +627,6 @@ impl Shell {
         }
     }
 
-    fn apply(&mut self, cmd: Command) {
-        use Command::*;
-        if !matches!(cmd, AllowSleep | Sleep) {
-            self.resources.confirm = None;
-        }
-        let confirm_erase = std::mem::take(&mut self.confirm_erase);
-        let id = self.session.active;
-        let browser = self.live.get(&id).and_then(|page| page.view.browser());
-        match cmd {
-            AllowSleep | Sleep => self.request_sleep(matches!(cmd, Sleep)),
-            Protect => self.toggle_protection(),
-            MinimizeWindow => self.window.minimize(),
-            MaximizeWindow => {
-                if self.window.is_maximized() != 0 {
-                    self.window.restore();
-                } else {
-                    self.window.maximize();
-                }
-            }
-            CloseWindow => self.window.close(),
-            Downloads => {
-                self.controls.toggle_downloads();
-                self.paint();
-            }
-            CancelDownload(item) => engine::cancel_download(item),
-            ShowDownload(item) => {
-                let shown = self
-                    .downloads
-                    .get(item)
-                    .is_some_and(|d| crate::storage::show_in_folder(&d.path));
-                if !shown {
-                    self.error = "This file was moved or deleted.".into();
-                    self.paint();
-                }
-            }
-            Permission(answer) => self.answer_permission(answer),
-            ResetSite => self.reset_site(),
-            // Remembering the site would leave a trace of the private visit.
-            AllowAds if self.session.active().private => {
-                self.error = "Open this site in a normal tab to allow its ads.".into();
-                self.paint();
-            }
-            AllowAds | ToggleBlocking => {
-                if matches!(cmd, ToggleBlocking) {
-                    self.session.blocking_off = !self.session.blocking_off;
-                } else if !self.session.toggle_ads(&self.session.active().url.clone()) {
-                    return;
-                }
-                engine::set_blocking(self.session.blocking_off, &self.session.ads_allowed);
-                self.apply(Reload);
-                self.paint();
-            }
-            EraseHistory => self.erase_history(),
-            EraseData => self.erase_data(confirm_erase),
-            ClearDownloads => {
-                self.downloads.clear_finished();
-                self.paint();
-            }
-            Settings => {
-                self.controls.toggle_settings();
-                self.paint();
-            }
-            ToggleTheme => {
-                self.session.theme = self.session.theme.toggled();
-                self.paint();
-            }
-            NewPrivate => {
-                self.session.new_private_tab(self.start.clone());
-                self.show();
-                self.controls.focus();
-            }
-            New => {
-                self.session.new_tab(self.start.clone());
-                self.show();
-                self.controls.focus();
-            }
-            Select(key) => {
-                if self.session.select(key) {
-                    self.controls.dismiss_palette();
-                    self.show();
-                }
-            }
-            Next | Previous => {
-                self.session.cycle(if matches!(cmd, Next) { 1 } else { -1 });
-                self.show();
-            }
-            Reopen => {
-                if self.session.reopen().is_some() {
-                    self.show();
-                }
-            }
-            Close => self.close_tab(id),
-            CloseTab(tab) => self.close_tab(tab),
-            Workspace(workspace) => {
-                if self.session.open_workspace(workspace, &self.start) {
-                    self.show();
-                }
-            }
-            CycleWorkspace(step) => {
-                let workspace = self.session.next_workspace(step);
-                if self.session.open_workspace(workspace, &self.start) {
-                    self.show();
-                }
-            }
-            NewWorkspace => {
-                if self.session.add_workspace(&self.start) {
-                    self.show();
-                    self.controls.focus();
-                } else {
-                    self.error = "You can have up to six workspaces.".into();
-                    self.paint();
-                }
-            }
-            MoveWorkspace => {
-                let workspace = self.session.next_workspace(1);
-                if workspace == self.session.current_workspace() {
-                    self.error = "Create a second workspace to move this tab.".into();
-                } else {
-                    self.session.move_active(workspace);
-                    self.error.clear();
-                }
-                self.paint();
-            }
-            RenameWorkspace(name) => {
-                self.session.rename_workspace(&name);
-                self.paint();
-            }
-            ReorderWorkspace(step) => {
-                self.session.reorder_workspace(step);
-                self.paint();
-            }
-            ReorderTab(step) => {
-                self.session.reorder_tab(step);
-                self.paint();
-            }
-            Pin => {
-                self.session.toggle_pin();
-                if let Some(page) = self.live.get_mut(&id) {
-                    page.activity.allowed = false;
-                }
-                self.paint();
-            }
-            Favorite => {
-                self.session.toggle_favorite();
-                self.paint();
-            }
-            Compact => {
-                self.session.compact = !self.session.compact;
-                self.paint();
-            }
-            Palette => {
-                self.controls.toggle_palette();
-                self.paint();
-            }
-            PaletteQuery(query) => {
-                self.controls.query(query);
-                self.paint();
-            }
-            PaletteMode(text) => {
-                self.controls.palette_mode(&text);
-                self.paint();
-            }
-            PaletteRun(query) => {
-                if let Some(name) = query.trim().strip_prefix("rename ") {
-                    self.controls.dismiss_palette();
-                    self.apply(RenameWorkspace(name.to_owned()));
-                    self.controls.focus();
-                } else if let Some(target) = self.controls.first_result(&self.session, &query) {
-                    self.controls.dismiss_palette();
-                    match target {
-                        crate::controls::ResultAction::Select(id) => self.apply(Select(id)),
-                        crate::controls::ResultAction::Open(url) => self.apply(OpenSaved(url)),
-                    }
-                }
-            }
-            OpenSaved(url) => {
-                if core::safe_url(&url) {
-                    self.controls.dismiss_palette();
-                    self.session.new_tab(url);
-                    self.show();
-                }
-            }
-            Focus => self.controls.focus(),
-            AddressBlur => self.controls.address_blurred(&self.window),
-            FocusPage => {
-                if let Some(page) = self.live.get(&id) {
-                    View::from(&page.view).request_focus();
-                }
-                self.controls.finish_address();
-            }
-            Menu => self.controls.show_menu(&self.window),
-            OpenFavorite(url) => {
-                // A favourite already open in this workspace is reused.
-                let open = self
-                    .session
-                    .workspace_tabs()
-                    .find(|t| t.url == url && !t.private)
-                    .map(|t| t.id);
-                self.apply(match open {
-                    Some(tab) => Select(tab),
-                    None => OpenSaved(url),
-                });
-            }
-            Go(input) => match core::resolve(&input) {
-                Ok(url) => {
-                    if let Some(page) = self.live.get_mut(&id) {
-                        page.activity.allowed = false;
-                    }
-                    self.error.clear();
-                    self.controls.finish_address();
-                    if let Some(frame) = browser.and_then(|b| b.main_frame()) {
-                        frame.load_url(Some(&CefString::from(url.as_str())));
-                        if let Some(page) = self.live.get(&id) {
-                            View::from(&page.view).request_focus();
-                        }
-                    } else if let Some(tab) = self.session.tabs.iter_mut().find(|t| t.id == id) {
-                        tab.url = url;
-                        self.show();
-                    }
-                }
-                Err(error) => {
-                    self.error = error;
-                    self.paint();
-                }
-            },
-            Reload if browser.is_none() => self.show(),
-            // Opens the Windows dialog, which disables the window meanwhile.
-            Print => {
-                if let Some(host) = browser.and_then(|b| b.host()) {
-                    host.print();
-                }
-            }
-            Back | Forward | Reload | Stop => {
-                if let Some(page) = self.live.get_mut(&id) {
-                    page.activity.allowed = false;
-                }
-                if let Some(b) = browser {
-                    match cmd {
-                        Back => b.go_back(),
-                        Forward => b.go_forward(),
-                        Reload => b.reload(),
-                        _ => b.stop_load(),
-                    }
-                }
-            }
-        }
-    }
-
     fn close_tab(&mut self, id: Id) {
         if self.session.tabs.len() == 1 && id == self.session.active {
             self.window.close();
@@ -873,11 +636,17 @@ impl Shell {
         if self.sources.values().any(|&tab| tab == id)
             && self.closing_source.replace(id) != Some(id)
         {
-            self.error = "This tab is downloading a file. Close it again to cancel it.".into();
+            self.message(
+                "This tab is downloading a file. Closing it cancels the download.".to_owned(),
+                Some(("Close anyway", Command::CloseTab(id))),
+            );
             self.paint();
             return;
         }
         self.closing_source = None;
+        if self.session.tabs.iter().any(|t| t.id == id && !t.private) {
+            self.message("Tab closed".to_owned(), Some(("Reopen", Command::Reopen)));
+        }
         let selected = id == self.session.active;
         self.resources.sleeping.remove(&id);
         self.resources.pending.remove(&id);
@@ -913,20 +682,52 @@ impl Shell {
         let Some(tab) = self.session.tabs.iter_mut().find(|t| t.id == id) else {
             return;
         };
-        // Once locked, repeated typing and clicks don't change the UI.
-        if matches!(ev, Event::Interaction) && page.activity.interacted && !page.activity.allowed {
-            return;
-        }
-        if invalidates_sleep(&ev) {
-            page.activity.allowed = false;
-            if id == self.session.active {
-                self.resources.confirm = None;
-            }
-        }
         match ev {
-            Event::Interaction => page.activity.interacted = true,
+            // Nothing shown depends on these.
+            Event::Interaction(typed) => {
+                page.activity.interacted = true;
+                page.activity.typed |= typed;
+                return;
+            }
             // Input belonged to the document that has just been replaced.
-            Event::Document => page.activity.interacted = false,
+            Event::Document => {
+                page.activity.interacted = false;
+                page.activity.typed = false;
+                if id == self.session.active
+                    && let Some(search) = &mut self.open.find
+                {
+                    search.count = 0;
+                }
+            }
+            Event::Found(count, active, last) => {
+                if id != self.session.active {
+                    return;
+                }
+                let Some(search) = &mut self.open.find else {
+                    return;
+                };
+                if !search.text.is_empty() {
+                    (search.count, search.active) = (count, active);
+                    // A new search only counts. Go to the first match.
+                    if last && active == 0 && count > 0 && !search.started {
+                        search.started = true;
+                        self.apply(Command::FindStep(true));
+                        return;
+                    }
+                }
+            }
+            Event::Notice(text) => {
+                if id == self.session.active {
+                    let host = site(&tab.url);
+                    self.say(if text == "Pop-up blocked" && !host.is_empty() {
+                        format!("{text} on {host}")
+                    } else {
+                        text
+                    });
+                } else {
+                    return;
+                }
+            }
             Event::Capture(on) => page.activity.capture = on,
             Event::Popup(url) if self.shutdown_request.is_none() && core::safe_url(&url) => {
                 if tab.private {
@@ -947,10 +748,7 @@ impl Shell {
             Event::Address(url) if core::safe_url(&url) => tab.url = url,
             Event::Loading(loading, back, forward) => {
                 if loading {
-                    page.notice.clear();
-                    if self.session.active == id {
-                        self.error.clear();
-                    }
+                    page.failure = None;
                 }
                 page.loading = loading;
                 page.back = back;
@@ -958,14 +756,17 @@ impl Shell {
                 if !loading {
                     page.restore_position(&tab.url);
                 }
-                if !loading && page.notice.is_empty() {
+                if !loading && page.failure.is_none() {
                     self.session.record_visit(id);
                 }
             }
-            Event::Error(error) => page.notice = error,
+            Event::Failed(failure) => page.failure = Some(failure),
             Event::Crashed => {
                 page.loading = false;
-                page.notice = "The page stopped working. Reload to restart it.".into();
+                page.failure = Some(Failure {
+                    kind: FailureKind::Crashed,
+                    code: "The page process ended unexpectedly".to_owned(),
+                });
             }
             _ => return,
         }
@@ -987,9 +788,9 @@ pub fn open(session: Session, start: &str) -> bool {
     };
     window.set_title(Some(&CefString::from("Coeur Browser")));
     engine::set_blocking(session.blocking_off, &session.ads_allowed);
-    controls.apply_theme(&window, session.theme, session.current_workspace(), false);
+    controls.apply_theme(&window, &session, false);
     let shell = Shell {
-        resources: Manager::new(),
+        resources: Manager::new(&session.limits),
         window,
         controls,
         session,
@@ -1001,12 +802,15 @@ pub fn open(session: Session, start: &str) -> bool {
         sources: HashMap::new(),
         discard_downloads: false,
         closing_source: None,
-        confirm_erase: false,
         retiring: HashSet::new(),
         pending_selection: None,
         shutdown_request: None,
         destroyed: false,
-        error: String::new(),
+        open: Open::default(),
+        messages: 0,
+        moving: None,
+        to_page: Cell::default(),
+        asked_to_sleep: None,
     };
     shell.window.show();
     resources::schedule();
@@ -1022,6 +826,7 @@ pub fn open(session: Session, start: &str) -> bool {
         privacy_check::start();
         blocking_check::start();
         private_check::start();
+        scenes::start();
     }
     #[cfg(feature = "resource-bench")]
     if crate::is_fixture_url(start) {
@@ -1075,7 +880,7 @@ mod tests {
     #[test]
     fn pending_activity_blocks_sleep_until_all_invalidations_are_processed() {
         let id = 27;
-        mark_pending(id, &Event::Interaction);
+        mark_pending(id, &Event::Interaction(true));
         mark_pending(id, &Event::Loading(true, false, false));
         mark_pending(id + 1, &Event::Title("New title".into()));
         assert!(event_pending(id));

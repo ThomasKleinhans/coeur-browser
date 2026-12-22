@@ -6,155 +6,42 @@ use std::{
 use cef::*;
 
 use crate::{
-    core::{Answer, Command, Theme},
+    core::{Choice, Command, Key, Page, Popup, Section, Session, TabAct, Theme, Zoom},
     ui::command,
 };
-mod address;
 mod art;
+mod context;
 mod design;
-mod downloads;
-mod privacy;
-mod productivity;
+mod menus;
+mod popups;
+mod scene;
+mod screens;
+mod scroll;
+mod surface;
 mod tabs;
 mod text_mask;
-use address::Address;
 use art::{Caption, Fills, Glyph, Icon};
 use design::*;
-use downloads::{DownloadList, Target};
-use privacy::{PermissionBar, PrivacySettings};
-use productivity::Productivity;
-use tabs::{RowChrome, Shape, Tabs, Tiles};
+use popups::{Anchors, Popups};
+use scroll::Scroller;
+use surface::{Ruler, Surface, with_ruler};
+use tabs::{RowChrome, Tabs};
 
+pub(crate) use context::{KEYBOARD, watch as watch_input};
 pub(crate) use design::site;
-pub(crate) use productivity::ResultAction;
-pub(crate) use tabs::TabItem;
+pub(crate) use screens::{Open, Search, Status, Toast, Usage};
+pub(crate) use tabs::{TabItem, TabState};
 
-/// State of the selected page.
-#[derive(Default)]
-pub struct PageState<'a> {
-    pub status: &'a str,
-    pub loading: bool,
-    pub back: bool,
-    pub forward: bool,
-    pub question: Option<&'a str>,
-    pub confirm_erase: bool,
-    pub blocked: u32,
-}
+/// What a button does when pressed. Rows are reused, so it can change.
+type Target = Rc<RefCell<Option<Command>>>;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Action {
-    New,
-    NewPrivate,
-    Close,
-    Reopen,
-    Next,
-    Previous,
-    Back,
-    Forward,
-    Reload,
-    Print,
-    Focus,
-    AllowSleep,
-    Sleep,
-    Protect,
-    Settings,
-    ToggleTheme,
-    NewWorkspace,
-    PreviousWorkspace,
-    NextWorkspace,
-    MoveWorkspace,
-    WorkspaceEarlier,
-    WorkspaceLater,
-    TabEarlier,
-    TabLater,
-    Pin,
-    Favorite,
-    Compact,
-    Palette,
-    Favorites,
-    History,
-    Rename,
-    MinimizeWindow,
-    MaximizeWindow,
-    CloseWindow,
-    Menu,
-    Downloads,
-    ClearDownloads,
-    Permission(Answer),
-    ResetSite,
-    EraseHistory,
-    EraseData,
-    AllowAds,
-    ToggleBlocking,
-}
-
-impl Action {
-    fn run(self) {
-        command(match self {
-            Self::New => Command::New,
-            Self::NewPrivate => Command::NewPrivate,
-            Self::Close => Command::Close,
-            Self::Reopen => Command::Reopen,
-            Self::Next => Command::Next,
-            Self::Previous => Command::Previous,
-            Self::Back => Command::Back,
-            Self::Forward => Command::Forward,
-            Self::Reload => Command::Reload,
-            Self::Print => Command::Print,
-            Self::Focus => Command::Focus,
-            Self::AllowSleep => Command::AllowSleep,
-            Self::Sleep => Command::Sleep,
-            Self::Protect => Command::Protect,
-            Self::Settings => Command::Settings,
-            Self::ToggleTheme => Command::ToggleTheme,
-            Self::NewWorkspace => Command::NewWorkspace,
-            Self::PreviousWorkspace => Command::CycleWorkspace(-1),
-            Self::NextWorkspace => Command::CycleWorkspace(1),
-            Self::MoveWorkspace => Command::MoveWorkspace,
-            Self::WorkspaceEarlier => Command::ReorderWorkspace(-1),
-            Self::WorkspaceLater => Command::ReorderWorkspace(1),
-            Self::TabEarlier => Command::ReorderTab(-1),
-            Self::TabLater => Command::ReorderTab(1),
-            Self::Pin => Command::Pin,
-            Self::Favorite => Command::Favorite,
-            Self::Compact => Command::Compact,
-            Self::Palette => Command::Palette,
-            Self::Favorites => Command::PaletteMode("favourites:".into()),
-            Self::History => Command::PaletteMode("history:".into()),
-            Self::Rename => Command::PaletteMode("rename ".into()),
-            Self::MinimizeWindow => Command::MinimizeWindow,
-            Self::MaximizeWindow => Command::MaximizeWindow,
-            Self::CloseWindow => Command::CloseWindow,
-            Self::Menu => Command::Menu,
-            Self::Downloads => Command::Downloads,
-            Self::ClearDownloads => Command::ClearDownloads,
-            Self::Permission(answer) => Command::Permission(answer),
-            Self::ResetSite => Command::ResetSite,
-            Self::EraseHistory => Command::EraseHistory,
-            Self::EraseData => Command::EraseData,
-            Self::AllowAds => Command::AllowAds,
-            Self::ToggleBlocking => Command::ToggleBlocking,
-        });
-    }
-}
-
-#[derive(Clone)]
-enum ButtonAction {
-    Readout,
-    Fixed(Action),
-    Tab(Rc<Cell<Option<u64>>>),
-    Workspace(Rc<Cell<Option<u64>>>),
-    CloseTab(Rc<Cell<Option<u64>>>),
-    Search(Rc<RefCell<Option<ResultAction>>>),
-    /// A favourite URL, or an empty slot that adds the current page.
-    Tile(Rc<RefCell<Option<String>>>),
-    Load(Rc<Cell<bool>>),
-    Download(Rc<Cell<Option<Target>>>),
+fn sends(command: Command) -> Target {
+    Rc::new(RefCell::new(Some(command)))
 }
 
 wrap_button_delegate! {
     struct Pressed {
-        action: ButtonAction,
+        target: Target,
         chrome: Option<(Rc<RowChrome>, u8)>,
     }
 
@@ -162,6 +49,7 @@ wrap_button_delegate! {
         fn on_theme_changed(&self, view: Option<&mut View>) {
             if let Some(view) = view { view.set_background_color(0); }
         }
+        fn on_focus(&self, _view: Option<&mut View>) { command(Command::Focused); }
     }
 
     impl ButtonDelegate {
@@ -172,44 +60,8 @@ wrap_button_delegate! {
         }
 
         fn on_button_pressed(&self, _button: Option<&mut Button>) {
-            match &self.action {
-                ButtonAction::Readout => {},
-                ButtonAction::Fixed(action) => action.run(),
-                ButtonAction::Tab(target) => {
-                    if let Some(id) = target.get() {
-                        command(Command::Select(id));
-                    }
-                }
-                ButtonAction::Workspace(target) => {
-                    if let Some(id) = target.get() { command(Command::Workspace(id)); }
-                }
-                ButtonAction::CloseTab(target) => {
-                    if let Some(id) = target.get() { command(Command::CloseTab(id)); }
-                }
-                ButtonAction::Search(target) => {
-                    match target.borrow().as_ref() {
-                        Some(ResultAction::Select(id)) => command(Command::Select(*id)),
-                        Some(ResultAction::Open(url)) => command(Command::OpenSaved(url.clone())),
-                        None => {}
-                    }
-                }
-                ButtonAction::Tile(target) => {
-                    command(match target.borrow().as_ref() {
-                        Some(url) => Command::OpenFavorite(url.clone()),
-                        None => Command::Favorite,
-                    });
-                }
-                ButtonAction::Load(loading) => {
-                    command(if loading.get() { Command::Stop } else { Command::Reload });
-                }
-                ButtonAction::Download(target) => {
-                    if let Some(target) = target.get() {
-                        command(match target {
-                            Target::Cancel(id) => Command::CancelDownload(id),
-                            Target::Reveal(id) => Command::ShowDownload(id),
-                        });
-                    }
-                }
+            if let Some(target) = self.target.borrow().as_ref() {
+                command(target.clone());
             }
         }
     }
@@ -217,34 +69,6 @@ wrap_button_delegate! {
 
 fn field_text(field: &Textfield) -> String {
     CefString::from(&field.text()).to_string()
-}
-
-struct TabButton {
-    button: LabelButton,
-    target: Rc<Cell<Option<u64>>>,
-}
-
-impl TabButton {
-    fn new(label: &str) -> Option<Self> {
-        let target = Rc::new(Cell::new(None));
-        Some(Self {
-            button: button(label, ButtonAction::Tab(target.clone()))?,
-            target,
-        })
-    }
-
-    fn workspace() -> Option<Self> {
-        let target = Rc::new(Cell::new(None));
-        Some(Self {
-            button: button("●", ButtonAction::Workspace(target.clone()))?,
-            target,
-        })
-    }
-
-    fn set_target(&self, target: Option<u64>) {
-        self.target.set(target);
-        self.button.set_enabled(i32::from(target.is_some()));
-    }
 }
 
 /// Sidebar, back, forward and reload. The sidebar and the compact top bar each
@@ -256,25 +80,27 @@ struct Navigation {
     back: LabelButton,
     forward: LabelButton,
     load: LabelButton,
+    reload: Target,
 }
 
 impl Navigation {
-    fn install(compact: bool, loading: &Rc<Cell<bool>>) -> Option<Self> {
+    fn install(compact: bool) -> Option<Self> {
         let width = if compact { 142 } else { ROW_WIDTH };
         let panel = sized(Rc::new(Cell::new(width)), BAR_HEIGHT)?;
         let layout = stack_layout(&panel, true, edges(0, 0, 0, 0), 2, AxisAlignment::CENTER)?;
-        let control = |name, action| icon_control(name, action, 32, 32);
+        let control = |name, target| icon_control(name, target, 32, 32);
+        let reload = sends(Command::Reload);
         let toggle = control(
             if compact {
                 "Show sidebar (Ctrl+Shift+B)"
             } else {
                 "Hide sidebar (Ctrl+Shift+B)"
             },
-            ButtonAction::Fixed(Action::Compact),
+            sends(Command::ToggleSidebar),
         )?;
-        let back = control("Back (Alt+Left)", ButtonAction::Fixed(Action::Back))?;
-        let forward = control("Forward (Alt+Right)", ButtonAction::Fixed(Action::Forward))?;
-        let load = control("Reload (Ctrl+R)", ButtonAction::Load(loading.clone()))?;
+        let back = control("Back (Alt+Left)", sends(Command::Back))?;
+        let forward = control("Forward (Alt+Right)", sends(Command::Forward))?;
+        let load = control("Reload (Ctrl+R)", reload.clone())?;
         add_button(&panel, &toggle);
         let drag_space = if compact {
             None
@@ -293,6 +119,7 @@ impl Navigation {
             back,
             forward,
             load,
+            reload,
         })
     }
 
@@ -312,6 +139,11 @@ impl Navigation {
         } else {
             (Icon::Reload, "Reload (Ctrl+R)")
         };
+        self.reload.replace(Some(if loading {
+            Command::Stop
+        } else {
+            Command::Reload
+        }));
         let button = &self.load;
         set_icon(button, icon, 16.0, (32, 32), 8.0, colors, colors.text);
         label(button, "", name);
@@ -319,60 +151,19 @@ impl Navigation {
     }
 }
 
-const MENU_START: i32 = 2000;
-const MENU: &[(&str, Action)] = &[
-    ("Search and commands", Action::Palette),
-    ("New private tab (Ctrl+Shift+N)", Action::NewPrivate),
-    ("Favourites", Action::Favorites),
-    ("History", Action::History),
-    ("Downloads", Action::Downloads),
-    ("Print (Ctrl+P)", Action::Print),
-    ("Switch theme", Action::ToggleTheme),
-    ("Settings (Ctrl+,)", Action::Settings),
-];
-
-wrap_menu_model_delegate! {
-    struct MenuCommands {}
-    impl MenuModelDelegate {
-        fn execute_command(&self, _menu: Option<&mut MenuModel>, id: i32, _flags: EventFlags) {
-            let entry = id
-                .checked_sub(MENU_START)
-                .and_then(|index| usize::try_from(index).ok())
-                .and_then(|index| MENU.get(index));
-            if let Some((_, action)) = entry {
-                action.run();
-            }
-        }
-    }
+/// A page drawn by the browser over the hidden web page.
+struct Cover {
+    kind: CoverKind,
+    scale: f32,
+    scroll: Scroller,
+    surface: Surface,
 }
 
-fn page_menu() -> Option<MenuModel> {
-    let menu = menu_model_create(Some(&mut MenuCommands::new()))?;
-    let empty = MENU_START - 1;
-    menu.add_item(empty, Some(&CefString::from("No extensions installed")));
-    menu.set_enabled(empty, 0);
-    for (index, (name, action)) in MENU.iter().enumerate() {
-        if matches!(action, Action::Palette | Action::ToggleTheme) {
-            menu.add_separator();
-        }
-        let id = MENU_START + index as i32;
-        menu.add_item(id, Some(&CefString::from(*name)));
-        // Shown next to the label. The window handles the keys. The toolkit
-        // spells the comma of the settings shortcut out, so its label has it.
-        if let Some(shortcut) = SHORTCUTS
-            .iter()
-            .find(|entry| entry.action == *action && entry.key != 0xbc)
-        {
-            menu.set_accelerator(
-                id,
-                shortcut.key,
-                i32::from(shortcut.shift),
-                i32::from(shortcut.ctrl),
-                i32::from(shortcut.alt),
-            );
-        }
-    }
-    Some(menu)
+#[derive(Clone, Copy, PartialEq)]
+enum CoverKind {
+    Page(Page),
+    Failure,
+    Private,
 }
 
 pub struct Controls {
@@ -381,56 +172,81 @@ pub struct Controls {
     outline: Rc<Cell<u32>>,
     sidebar: Panel,
     navigation: [Navigation; 2],
-    address: Address,
-    tiles: Tiles,
+    ruler: Ruler,
+    /// Address, tiles and footer. Remade for another display scale.
+    bars: RefCell<Bars>,
+    address_width: Cell<i32>,
     tabs: Tabs,
-    productivity: Productivity,
-    downloads: DownloadList,
-    permission: PermissionBar,
-    privacy: PrivacySettings,
     favorite: LabelButton,
     favorite_state: Cell<Option<bool>>,
     menu_button: LabelButton,
-    menu: MenuModel,
     divider: LabelButton,
     captions: [LabelButton; 3],
     maximized: Cell<Option<bool>>,
     drag_space: Panel,
     corners: Vec<(OverlayController, LabelButton)>,
     last_geometry: Cell<Option<(i32, i32, i32, i32)>>,
-    settings: Panel,
-    theme_button: LabelButton,
-    look: Cell<Option<(Theme, u64)>>,
+    look: Cell<Option<(Theme, usize)>>,
     palette: Cell<Palette>,
-    buttons: Vec<LabelButton>,
-    active: Cell<Option<u64>>,
-    loading: Rc<Cell<bool>>,
     loading_shown: Cell<Option<bool>>,
-    resource_summary: LabelButton,
-    allow_sleep: LabelButton,
-    sleep: LabelButton,
-    protect: LabelButton,
-    resource_actions: Cell<Option<ResourceActions>>,
-    status: LabelButton,
+    sheet: RefCell<Option<Cover>>,
+    popups: RefCell<Popups>,
+    /// Keys taken from the page while something is open.
+    keys: Cell<(bool, bool)>,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-struct ResourceActions {
-    protected: bool,
-    allowed: bool,
-    confirmation: Option<bool>,
+struct Bars {
+    scale: f32,
+    /// Panels that keep the place of each bar in the layout.
+    slots: [Panel; 3],
+    surfaces: [Surface; 3],
 }
 
-fn button(label: &str, action: ButtonAction) -> Option<LabelButton> {
-    button_with_chrome(label, action, None)
+const ADDRESS: usize = 0;
+const TILES: usize = 1;
+const FOOTER: usize = 2;
+
+impl Bars {
+    fn install(scale: f32) -> Option<Self> {
+        let slot = || -> Option<(Panel, Surface)> {
+            let (panel, _) = stack(true, Insets::default(), 0, AxisAlignment::START)?;
+            let surface = Surface::new(0, scale)?;
+            add_panel(&panel, &surface.panel);
+            Some((panel, surface))
+        };
+        let (address, tiles, footer) = (slot()?, slot()?, slot()?);
+        Some(Self {
+            scale,
+            slots: [address.0, tiles.0, footer.0],
+            surfaces: [address.1, tiles.1, footer.1],
+        })
+    }
+
+    fn rescale(&mut self, scale: f32) {
+        if self.scale == scale {
+            return;
+        }
+        self.scale = scale;
+        for (slot, surface) in self.slots.iter().zip(&mut self.surfaces) {
+            if let Some(new) = Surface::new(0, scale) {
+                slot.remove_child_view(Some(&mut View::from(&surface.panel)));
+                add_panel(slot, &new.panel);
+                *surface = new;
+            }
+        }
+    }
+}
+
+fn button(label: &str, target: Target) -> Option<LabelButton> {
+    button_with_chrome(label, target, None)
 }
 
 fn button_with_chrome(
     label: &str,
-    action: ButtonAction,
+    target: Target,
     chrome: Option<(Rc<RowChrome>, u8)>,
 ) -> Option<LabelButton> {
-    let mut delegate = Pressed::new(action, chrome);
+    let mut delegate = Pressed::new(target, chrome);
     let button = label_button_create(Some(&mut delegate), Some(&CefString::from(label)))?;
     button.set_ink_drop_enabled(1);
     button.set_font_list(Some(&CefString::from(UI_FONT)));
@@ -446,8 +262,8 @@ fn bare(control: &LabelButton, width: i32, height: i32) {
     control.set_maximum_size(Some(&Size { width, height }));
 }
 
-fn icon_control(name: &str, action: ButtonAction, width: i32, height: i32) -> Option<LabelButton> {
-    let control = button("", action)?;
+fn icon_control(name: &str, target: Target, width: i32, height: i32) -> Option<LabelButton> {
+    let control = button("", target)?;
     bare(&control, width, height);
     label(&control, "", name);
     control.set_tooltip_text(Some(&CefString::from(name)));
@@ -488,7 +304,7 @@ fn set_text(button: &LabelButton, color: u32) {
 }
 
 fn image_surface() -> Option<LabelButton> {
-    let surface = button("", ButtonAction::Readout)?;
+    let surface = button("", Target::default())?;
     surface.set_focusable(0);
     surface.set_enabled(0);
     surface.set_ink_drop_enabled(0);
@@ -572,15 +388,13 @@ fn stack_layout(
     }))
 }
 
-fn group(horizontal: bool, padding: i32) -> Option<(Panel, BoxLayout)> {
-    let insets = edges(padding, padding, padding, padding);
-    stack(horizontal, insets, 4, AxisAlignment::STRETCH)
-}
-
 /// Bounds relative to the client area, for draggable regions and overlays.
 fn window_bounds(panel: &Panel, window: &Window) -> Rect {
+    to_window(panel.bounds_in_screen(), window)
+}
+
+fn to_window(bounds: Rect, window: &Window) -> Rect {
     let origin = window.client_area_bounds_in_screen();
-    let bounds = panel.bounds_in_screen();
     Rect {
         x: bounds.x - origin.x,
         y: bounds.y - origin.y,
@@ -602,16 +416,6 @@ fn add_button(panel: &Panel, button: &LabelButton) {
     panel.add_child_view(Some(&mut View::from(button)));
 }
 
-fn readout(name: &str) -> Option<LabelButton> {
-    let field = button("", ButtonAction::Readout)?;
-    field.set_focusable(0);
-    field.set_enabled(0);
-    field.set_insets(Some(&Insets::default()));
-    field.set_horizontal_alignment(HorizontalAlignment::LEFT);
-    field.set_accessible_name(Some(&CefString::from(name)));
-    Some(field)
-}
-
 fn label(button: &LabelButton, text: &str, accessible_name: &str) {
     button.set_text(Some(&CefString::from(text)));
     button.set_accessible_name(Some(&CefString::from(accessible_name)));
@@ -624,16 +428,8 @@ impl Controls {
             cross_axis_alignment: AxisAlignment::STRETCH,
             ..Default::default()
         }))?;
-        let loading = Rc::new(Cell::new(false));
-        let productivity = Productivity::install()?;
-        let downloads = DownloadList::install()?;
-        let permission = PermissionBar::install()?;
-        let privacy = PrivacySettings::install()?;
-        let navigation = [
-            Navigation::install(false, &loading)?,
-            Navigation::install(true, &loading)?,
-        ];
-        let tiles = Tiles::install()?;
+        let navigation = [Navigation::install(false)?, Navigation::install(true)?];
+        let bars = Bars::install(popups::scale(window))?;
         let tabs = Tabs::install()?;
 
         let sidebar = sized(Rc::new(Cell::new(SIDEBAR_WIDTH)), 380)?;
@@ -644,33 +440,27 @@ impl Controls {
             14,
             AxisAlignment::STRETCH,
         )?;
-        for child in [&navigation[0].panel, &tiles.panel] {
+        for child in [&navigation[0].panel, &bars.slots[TILES]] {
             add_panel(&sidebar, child);
         }
         add_flex(&sidebar, &sidebar_layout, &tabs.panel);
-        add_panel(&sidebar, &productivity.footer);
+        add_panel(&sidebar, &bars.slots[FOOTER]);
 
-        let address = Address::install()?;
         let favorite = icon_control(
             "Add to favourites (Ctrl+D)",
-            ButtonAction::Fixed(Action::Favorite),
+            sends(Command::Active(TabAct::Favourite)),
             32,
             32,
         )?;
-        let menu_button = icon_control(
-            "Extensions and settings",
-            ButtonAction::Fixed(Action::Menu),
-            32,
-            32,
-        )?;
+        let menu_button = icon_control("Menu", sends(Command::Show(Popup::Menu)), 32, 32)?;
         let divider = image_surface()?;
         bare(&divider, 13, 18);
         let captions = [
-            ("Minimize", Action::MinimizeWindow),
-            ("Maximize", Action::MaximizeWindow),
-            ("Close", Action::CloseWindow),
+            ("Minimize", Command::MinimizeWindow),
+            ("Maximize", Command::MaximizeWindow),
+            ("Close", Command::CloseWindow),
         ]
-        .map(|(name, action)| icon_control(name, ButtonAction::Fixed(action), 46, BAR_HEIGHT));
+        .map(|(name, command)| icon_control(name, sends(command), 46, BAR_HEIGHT));
         let [Some(minimize), Some(maximize), Some(close)] = captions else {
             return None;
         };
@@ -678,7 +468,7 @@ impl Controls {
 
         let (top, top_layout) = stack(true, edges(0, 0, 0, 10), 0, AxisAlignment::CENTER)?;
         add_panel(&top, &navigation[1].panel);
-        add_panel(&top, &address.panel);
+        add_panel(&top, &bars.slots[ADDRESS]);
         let drag_space = sized(Rc::new(Cell::new(0)), BAR_HEIGHT)?;
         add_flex(&top, &top_layout, &drag_space);
         let (actions, _) = stack(true, edges(0, 0, 0, 0), 2, AxisAlignment::CENTER)?;
@@ -690,31 +480,6 @@ impl Controls {
             add_button(&top, caption);
         }
 
-        let (settings, _) = group(true, 0)?;
-        let theme_button = button("", ButtonAction::Fixed(Action::ToggleTheme))?;
-        let favorites = button("Favourites", ButtonAction::Fixed(Action::Favorites))?;
-        let history = button("History", ButtonAction::Fixed(Action::History))?;
-        let close_settings = button("Close settings", ButtonAction::Fixed(Action::Settings))?;
-        for button in [&theme_button, &favorites, &history, &close_settings] {
-            add_button(&settings, button);
-        }
-        let resource_summary = readout("Browser resources")?;
-        let (sleep_actions, _) = group(true, 0)?;
-        let protect = button("", ButtonAction::Fixed(Action::Protect))?;
-        let allow_sleep = button("", ButtonAction::Fixed(Action::AllowSleep))?;
-        let sleep = button("", ButtonAction::Fixed(Action::Sleep))?;
-        for button in [&protect, &allow_sleep, &sleep] {
-            add_button(&sleep_actions, button);
-        }
-        let (settings_panel, _) = group(false, 8)?;
-        add_panel(&settings_panel, &settings);
-        add_button(&settings_panel, &resource_summary);
-        add_panel(&settings_panel, &sleep_actions);
-        add_panel(&settings_panel, &privacy.panel);
-        settings_panel.set_visible(0);
-        let status = readout("Page status")?;
-        status.set_visible(0);
-
         // The page outline is the frame's background, one pixel around it.
         let outline = Rc::<Cell<u32>>::default();
         let frame = filled(Rc::default(), 0, outline.clone())?;
@@ -724,12 +489,7 @@ impl Controls {
         content.set_to_fill_layout()?;
         add_flex(&frame, &frame_layout, &content);
         let (body, body_layout) = stack(false, edges(0, 7, 7, 7), 0, AxisAlignment::STRETCH)?;
-        add_panel(&body, &settings_panel);
-        add_panel(&body, &productivity.palette);
-        add_panel(&body, &downloads.panel);
-        add_panel(&body, &permission.panel);
         add_flex(&body, &body_layout, &frame);
-        add_button(&body, &status);
         let (column, column_layout) = stack(false, edges(0, 0, 0, 0), 0, AxisAlignment::STRETCH)?;
         add_panel(&column, &top);
         add_flex(&column, &column_layout, &body);
@@ -739,14 +499,7 @@ impl Controls {
         window.add_child_view(Some(&mut view));
         root.set_flex_for_view(Some(&mut view), 1);
         for (index, shortcut) in SHORTCUTS.iter().enumerate() {
-            window.set_accelerator(
-                ACCELERATOR_START + index as i32,
-                shortcut.key,
-                i32::from(shortcut.shift),
-                i32::from(shortcut.ctrl),
-                i32::from(shortcut.alt),
-                1,
-            );
+            shortcut.register(window, ACCELERATOR_START + index as i32);
         }
 
         let mut corners = Vec::with_capacity(4);
@@ -757,63 +510,47 @@ impl Controls {
                 window.add_overlay_view(Some(&mut View::from(&corner)), DockingMode::CUSTOM, 0)?;
             corners.push((overlay, corner));
         }
-
-        let buttons = vec![
-            theme_button.clone(),
-            favorites,
-            history,
-            close_settings,
-            protect.clone(),
-            allow_sleep.clone(),
-            sleep.clone(),
-        ];
         Some(Self {
             content,
             frame,
             outline,
             sidebar,
             navigation,
-            address,
-            tiles,
+            ruler: Ruler::install()?,
+            bars: RefCell::new(bars),
+            address_width: Cell::new(ADDRESS_WIDTH),
             tabs,
-            productivity,
-            downloads,
-            permission,
-            privacy,
             favorite,
             favorite_state: Cell::new(None),
             menu_button,
-            menu: page_menu()?,
             divider,
             captions,
             maximized: Cell::new(None),
             drag_space,
             corners,
             last_geometry: Cell::new(None),
-            settings: settings_panel,
-            theme_button,
             look: Cell::new(None),
             palette: Cell::new(Palette::of(Theme::Dark, 0)),
-            buttons,
-            active: Cell::new(None),
-            loading,
             loading_shown: Cell::new(None),
-            resource_summary,
-            allow_sleep,
-            sleep,
-            protect,
-            resource_actions: Cell::new(None),
-            status,
+            sheet: RefCell::new(None),
+            popups: RefCell::default(),
+            keys: Cell::new((false, false)),
         })
     }
 
     /// Each workspace tints the whole shell, so this also runs when the
     /// workspace changes. `force` reapplies colors the system has reset.
-    pub fn apply_theme(&self, window: &Window, theme: Theme, workspace: u64, force: bool) {
-        if self.look.replace(Some((theme, workspace))) == Some((theme, workspace)) && !force {
+    pub fn apply_theme(&self, window: &Window, session: &Session, force: bool) {
+        let tint = if session.active().private {
+            PRIVATE
+        } else {
+            session.tint()
+        };
+        let look = Some((session.theme, tint));
+        if self.look.replace(look) == look && !force {
             return;
         }
-        let colors = Palette::of(theme, workspace);
+        let colors = Palette::of(session.theme, tint);
         self.palette.set(colors);
         colors.install(window);
         window.set_background_color(colors.ground);
@@ -823,17 +560,11 @@ impl Controls {
         for navigation in &self.navigation {
             navigation.theme(&colors);
         }
-        self.address.theme(&colors);
-        self.tiles.theme();
         self.tabs.theme(&colors);
-        self.productivity.theme(&colors);
-        self.downloads.theme(&colors);
-        self.permission.theme(&colors);
-        self.privacy.theme(&colors);
         set_icon(
             &self.menu_button,
-            Icon::Extensions,
-            17.0,
+            Icon::Menu,
+            18.0,
             (32, 32),
             8.0,
             &colors,
@@ -858,17 +589,6 @@ impl Controls {
         self.maximized.set(None);
         self.favorite_state.set(None);
         self.loading_shown.set(None);
-        for button in &self.buttons {
-            colors.button(button);
-        }
-        for item in [&self.resource_summary, &self.status] {
-            item.set_text_color(ButtonState::DISABLED, colors.text);
-        }
-        let name = match theme {
-            Theme::Light => "Switch to dark theme",
-            Theme::Dark => "Switch to light theme",
-        };
-        label(&self.theme_button, name, name);
     }
 
     fn set_caption(&self, index: usize, kind: Caption) {
@@ -898,111 +618,53 @@ impl Controls {
         });
     }
 
-    pub fn toggle_settings(&self) {
-        let opening = self.settings.is_visible() == 0;
-        self.settings.set_visible(i32::from(opening));
-        if opening {
-            self.theme_button.request_focus();
-        } else {
-            self.menu_button.request_focus();
-        }
-    }
-
-    pub fn resources(
-        &self,
-        summary: &str,
-        protected: bool,
-        allowed: bool,
-        confirmation: Option<bool>,
-    ) {
-        if CefString::from(&self.resource_summary.text()).to_string() != summary {
-            self.resource_summary
-                .set_text(Some(&CefString::from(summary)));
-        }
-        let actions = ResourceActions {
-            protected,
-            allowed,
-            confirmation,
-        };
-        if self.resource_actions.replace(Some(actions)) == Some(actions) {
-            return;
-        }
-        if protected {
-            label(
-                &self.protect,
-                "Stop protecting",
-                "Stop protecting this tab from sleep",
-            );
-        } else {
-            label(&self.protect, "Protect tab", "Protect this tab from sleep");
-        }
-        match (allowed, confirmation) {
-            (_, Some(false)) => label(
-                &self.allow_sleep,
-                "Confirm auto sleep",
-                "Confirm one automatic sleep of this page",
-            ),
-            (true, _) => label(
-                &self.allow_sleep,
-                "Revoke auto sleep",
-                "Withdraw this page's permission to sleep automatically",
-            ),
-            (false, _) => label(
-                &self.allow_sleep,
-                "Allow auto sleep",
-                "Allow one automatic sleep of this page",
-            ),
-        }
-        if confirmation == Some(true) {
-            label(
-                &self.sleep,
-                "Confirm sleep",
-                "Confirm putting this tab to sleep now",
-            );
-        } else {
-            label(&self.sleep, "Sleep tab", "Put this tab to sleep now");
-        }
-        self.allow_sleep.set_enabled(i32::from(!protected));
-        self.sleep.set_enabled(i32::from(!protected));
-    }
-
     /// Adapts the parts that depend on the window size before layout runs.
     pub fn fit(&self, window: &Window, compact: bool) {
         self.sidebar.set_visible(i32::from(!compact));
         self.navigation[1].panel.set_visible(i32::from(compact));
-        let width = address_width(window.size().width, compact);
-        self.address.fit(width, &self.palette.get());
+        self.address_width
+            .set(address_width(window.size().width, compact));
+        self.bars.borrow_mut().rescale(popups::scale(window));
     }
 
-    pub fn update(
-        &self,
-        window: &Window,
-        tabs: &[TabItem],
-        page: &PageState,
-        session: &crate::core::Session,
-    ) {
+    /// First pass, before layout: everything that takes part in it.
+    pub fn update(&self, tabs: &[TabItem], status: &Status) {
         let colors = self.palette.get();
-        let tab = session.active();
-        self.tabs
-            .update(tabs, tab.id, window.size().height, &colors);
-        self.tiles.update(session, &colors);
-        self.productivity.update(session, session.theme, &colors);
-        let changed_tab = self.active.replace(Some(tab.id)) != Some(tab.id);
-        self.address
-            .update(&tab.url, &tab.shown_title(), changed_tab, &colors);
+        let session = status.session;
+        let page = status.open.page;
+        // With a page of the browser open, no tab is the current one.
+        let active = page.is_none().then_some(session.active);
+        self.tabs.update(tabs, active, &colors);
 
-        self.loading.set(page.loading);
-        if self.loading_shown.replace(Some(page.loading)) != Some(page.loading) {
+        let sheets = with_ruler(&self.ruler, |measure| {
+            [
+                screens::address_bar(status, self.address_width.get(), colors.shell(), measure),
+                screens::tiles(session, &colors, measure),
+                screens::footer(status, &colors, measure),
+            ]
+        });
+        let mut bars = self.bars.borrow_mut();
+        let bars = &mut *bars;
+        for ((slot, surface), sheet) in bars.slots.iter().zip(&mut bars.surfaces).zip(sheets) {
+            slot.set_visible(i32::from(sheet.h > 0));
+            surface.show((sheet.w, sheet.h), colors.ground, sheet.items);
+        }
+
+        if self.loading_shown.replace(Some(status.loading)) != Some(status.loading) {
             for navigation in &self.navigation {
-                navigation.show_loading(page.loading, &colors);
+                navigation.show_loading(status.loading, &colors);
             }
         }
         for navigation in &self.navigation {
-            navigation.back.set_enabled(i32::from(page.back));
-            navigation.forward.set_enabled(i32::from(page.forward));
+            navigation
+                .back
+                .set_enabled(i32::from(status.back || page.is_some()));
+            navigation.forward.set_enabled(i32::from(status.forward));
         }
 
-        let saved = session.favorite(&tab.url);
+        self.favorite
+            .set_visible(i32::from(page.is_none() && !status.private_start()));
+        let saved = session.favorite(&session.active().url);
         if self.favorite_state.replace(Some(saved)) != Some(saved) {
             let (icon, color, name) = if saved {
                 (
@@ -1018,24 +680,240 @@ impl Controls {
             label(button, "", name);
             button.set_tooltip_text(Some(&CefString::from(name)));
         }
+    }
 
-        self.permission.update(page.question);
-        if self.settings.is_visible() != 0 {
-            self.privacy
-                .update(&session.site_summary(&tab.url), page.confirm_erase);
-            self.privacy.update_ads(
-                page.blocked,
-                session.ads_allowed_on(&tab.url),
-                session.blocking_off,
-            );
-        }
-        self.status.set_visible(i32::from(!page.status.is_empty()));
-        if CefString::from(&self.status.text()).to_string() != page.status {
-            self.status.set_text(Some(&CefString::from(page.status)));
+    /// Second pass, once the window has its layout: pages of the browser and
+    /// panels, which are placed from the position of other parts.
+    ///
+    /// Returns true when what fills the page area has changed.
+    pub fn update_above(&self, window: &Window, status: &Status) -> bool {
+        let changed = self.update_sheet(window, status);
+        let relative = |bounds: Rect| to_window(bounds, window);
+        let size = window.client_area_bounds_in_screen();
+        let bars = self.bars.borrow();
+        let shown = self.sidebar.is_visible() != 0;
+        let anchors = Anchors {
+            window: (size.width, size.height),
+            page: relative(self.frame.bounds_in_screen()),
+            address: relative(bars.slots[ADDRESS].bounds_in_screen()),
+            menu: relative(self.menu_button.bounds_in_screen()),
+            footer: shown.then(|| relative(bars.slots[FOOTER].bounds_in_screen())),
+        };
+        self.popups
+            .borrow_mut()
+            .update(window, status, &self.palette.get(), &self.ruler, &anchors);
+        self.watch_keys(window, status);
+        self.update_geometry(window);
+        changed
+    }
+
+    /// Escape and the arrows belong to the page unless something is open.
+    fn watch_keys(&self, window: &Window, status: &Status) {
+        let open = status.open;
+        let wanted = (
+            open.popup.is_some() || open.page.is_some() || open.find.is_some(),
+            open.popup.is_some(),
+        );
+        let had = self.keys.replace(wanted);
+        for (id, key, on, was) in [
+            (KEY_START, 0x1b, wanted.0, had.0),
+            (KEY_START + 1, 0x26, wanted.1, had.1),
+            (KEY_START + 2, 0x28, wanted.1, had.1),
+        ] {
+            if on && !was {
+                window.set_accelerator(id, key, 0, 0, 0, 1);
+            } else if was && !on {
+                window.remove_accelerator(id);
+            }
         }
     }
 
-    pub fn update_geometry(&self, window: &Window) {
+    fn update_sheet(&self, window: &Window, status: &Status) -> bool {
+        let wanted = if let Some(page) = status.open.page {
+            Some(CoverKind::Page(page))
+        } else if status.private_start() {
+            Some(CoverKind::Private)
+        } else {
+            status.failure.map(|_| CoverKind::Failure)
+        };
+        let scale = popups::scale(window);
+        let mut slot = self.sheet.borrow_mut();
+        let mut changed = false;
+        if let Some(sheet) =
+            slot.take_if(|sheet| Some(sheet.kind) != wanted || sheet.scale != scale)
+        {
+            self.content
+                .remove_child_view(Some(&mut View::from(&sheet.scroll.panel)));
+            changed = true;
+        }
+        let Some(kind) = wanted else { return changed };
+        let look = self.palette.get().page();
+        let size = self.content.size();
+        let mut added = false;
+        if slot.is_none() {
+            let Some(surface) = Surface::new(look.ground, scale) else {
+                return changed;
+            };
+            let Some(scroll) = Scroller::new(&surface.panel) else {
+                return changed;
+            };
+            self.content
+                .add_child_view(Some(&mut View::from(&scroll.panel)));
+            *slot = Some(Cover {
+                kind,
+                scale,
+                scroll,
+                surface,
+            });
+            added = true;
+        }
+        let Some(sheet) = slot.as_mut() else {
+            return changed;
+        };
+        let build = |w: i32| {
+            with_ruler(&self.ruler, |measure| match kind {
+                CoverKind::Page(Page::Favourites) => screens::favourites(status, w, look, measure),
+                CoverKind::Page(Page::History) => screens::history(status, w, look, measure),
+                CoverKind::Page(Page::Settings(section)) => {
+                    screens::settings(status, section, w, look, measure)
+                }
+                CoverKind::Private => screens::private_start(w, size.height, look, measure),
+                CoverKind::Failure => screens::failure(status, (w, size.height), look, measure),
+            })
+        };
+        let mut built = build(size.width);
+        if built.h > size.height {
+            built = build(size.width - scroll::MARK_ROOM);
+        }
+        sheet.scroll.theme(&look);
+        let height = built.h.max(size.height);
+        sheet
+            .surface
+            .show((built.w, height), look.ground, built.items);
+        sheet.scroll.fit(size.width, size.height, height);
+        if added {
+            self.content.invalidate_layout();
+        }
+        window.layout();
+        changed || added
+    }
+
+    /// Moves the focus into the page of the browser on screen.
+    pub fn focus_cover(&self) {
+        if let Some(cover) = self.sheet.borrow().as_ref() {
+            let current = match cover.kind {
+                CoverKind::Page(page) => Some(Command::OpenPage(page)),
+                _ => None,
+            };
+            cover.surface.focus(current.as_ref());
+        }
+    }
+
+    fn scrollers(&self, each: &mut dyn FnMut(&Scroller) -> bool) -> bool {
+        let popups = self.popups.borrow();
+        if let Some(surface) = popups.surface() {
+            // The rest of the window waits under an open panel.
+            return surface.scrollers(each);
+        }
+        self.sheet
+            .borrow()
+            .as_ref()
+            .is_some_and(|c| each(&c.scroll))
+            || each(&self.tabs.scroll)
+    }
+
+    /// Scrolls the list under a point of the screen.
+    pub fn wheel(&self, x: i32, y: i32, distance: i32) {
+        self.scrollers(&mut |scroller| scroller.wheel(x, y, distance));
+    }
+
+    /// Gives the keyboard back to the open panel.
+    pub fn keep_keyboard(&self) {
+        if let Some(surface) = self.popups.borrow().surface() {
+            surface.take_focus();
+        }
+    }
+
+    /// Shows the control that has just received the focus.
+    pub fn follow_focus(&self, window: &Window) {
+        if let Some(focused) = window.focused_view() {
+            self.scrollers(&mut |scroller| {
+                scroller.follow(&focused);
+                false
+            });
+        }
+    }
+
+    /// True when a page of the browser covers the web page.
+    pub fn covered(status: &Status) -> bool {
+        status.open.page.is_some() || status.private_start() || status.failure.is_some()
+    }
+
+    /// Moves the focus inside the open panel.
+    pub fn step_focus(&self, step: isize) {
+        if let Some(surface) = self.popups.borrow().surface() {
+            surface.step_focus(step);
+        }
+    }
+
+    /// Opens the list of a setting under its button.
+    pub fn choose(&self, window: &Window, session: &Session, choice: Choice) {
+        let wanted = Command::Choose(choice);
+        let popups = self.popups.borrow();
+        let sheet = self.sheet.borrow();
+        let button = popups
+            .surface()
+            .and_then(|surface| surface.button_for(&wanted))
+            .or_else(|| sheet.as_ref()?.surface.button_for(&wanted));
+        if let Some(button) = button {
+            let bounds = button.bounds_in_screen();
+            let corner = Point {
+                x: bounds.x + bounds.width,
+                y: bounds.y + bounds.height + 4,
+            };
+            let entries = menus::choices(session, choice);
+            menus::show(window, entries, corner, MenuAnchorPosition::TOPRIGHT);
+        }
+    }
+
+    /// What a right click at a point of the screen is about.
+    pub fn context_at(&self, session: &Session, x: i32, y: i32) -> Option<Context> {
+        if self.popups.borrow().modal() || self.sidebar.is_visible() == 0 {
+            return None;
+        }
+        if let Some(tab) = self.tabs.at(x, y) {
+            return Some(Context::Tab(tab));
+        }
+        let bars = self.bars.borrow();
+        session
+            .workspaces
+            .iter()
+            .find(|workspace| {
+                bars.surfaces[FOOTER]
+                    .button_for(&Command::Workspace(workspace.id))
+                    .is_some_and(|b| contains(&b.bounds_in_screen(), x, y))
+            })
+            .map(|workspace| Context::Workspace(workspace.id))
+    }
+
+    /// Opens the menu of a tab, at the pointer or else beside its row.
+    pub fn tab_menu(
+        &self,
+        window: &Window,
+        session: &Session,
+        tab: u64,
+        sleeping: bool,
+        point: Option<(i32, i32)>,
+    ) {
+        let point = point
+            .map(|(x, y)| Point { x, y })
+            .or_else(|| self.tabs.place_of(tab));
+        if let (Some(entries), Some(point)) = (menus::for_tab(session, tab, sleeping), point) {
+            menus::show(window, entries, point, MenuAnchorPosition::TOPLEFT);
+        }
+    }
+
+    fn update_geometry(&self, window: &Window) {
         let maximized = window.is_maximized() != 0;
         if self.maximized.replace(Some(maximized)) != Some(maximized) {
             let (kind, name) = if maximized {
@@ -1056,10 +934,12 @@ impl Controls {
                 },
             )
         };
+        // Under a panel, a click there must close the panel, not move the window.
         let regions: Vec<_> = self.navigation[0]
             .drag_space
             .iter()
             .chain([&self.drag_space])
+            .filter(|_| !self.popups.borrow().modal())
             .filter_map(region)
             .collect();
         window.set_draggable_regions(Some(&regions));
@@ -1086,123 +966,160 @@ impl Controls {
             overlay.set_visible(i32::from(visible));
         }
     }
+}
 
-    /// Returns true when the window needs a new layout.
-    pub fn show_downloads(&self, downloads: &crate::core::Downloads) -> bool {
-        self.productivity.show_active(downloads.active());
-        self.downloads.update(downloads)
-    }
+/// What each result of the open panel does, in order.
+pub(crate) fn found(session: &Session, open: &Open) -> Vec<Command> {
+    screens::results(session, open)
+        .into_iter()
+        .map(|found| found.command)
+        .collect()
+}
 
-    pub fn toggle_downloads(&self) {
-        if !self.downloads.toggle() {
-            self.productivity.focus_downloads();
-        }
-    }
+fn contains(bounds: &Rect, x: i32, y: i32) -> bool {
+    (bounds.x..bounds.x + bounds.width).contains(&x)
+        && (bounds.y..bounds.y + bounds.height).contains(&y)
+}
 
-    pub fn toggle_palette(&self) {
-        if !self.productivity.toggle("") {
-            self.focus();
-        }
-    }
-
-    pub fn query(&self, query: String) {
-        self.productivity.set_query(query);
-    }
-
-    pub fn palette_mode(&self, text: &str) {
-        self.productivity.open(text);
-    }
-
-    pub fn dismiss_palette(&self) {
-        self.productivity.palette.set_visible(0);
-    }
-
-    pub fn first_result(
-        &self,
-        session: &crate::core::Session,
-        query: &str,
-    ) -> Option<ResultAction> {
-        self.productivity.first(session, query)
-    }
-
-    pub fn focus(&self) {
-        self.address.edit();
-    }
-
-    pub fn finish_address(&self) {
-        self.address.finish();
-    }
-
-    pub fn address_blurred(&self, window: &Window) {
-        self.address.blurred(window);
-    }
-
-    pub fn show_menu(&self, window: &Window) {
-        let button = self.menu_button.bounds_in_screen();
-        let corner = Point {
-            x: button.x + button.width,
-            y: button.y + button.height + 4,
-        };
-        window.show_menu(
-            Some(&mut self.menu.clone()),
-            Some(&corner),
-            MenuAnchorPosition::TOPRIGHT,
-        );
-    }
+/// Target of a right click.
+pub(crate) enum Context {
+    Tab(u64),
+    Workspace(u64),
 }
 
 const ACCELERATOR_START: i32 = 1000;
+/// Escape, Up and Down, registered only while something is open.
+const KEY_START: i32 = 1100;
 
 struct Shortcut {
     key: i32,
     shift: bool,
     ctrl: bool,
     alt: bool,
-    action: Action,
+    command: fn() -> Command,
 }
 
 impl Shortcut {
-    const fn new(key: i32, shift: bool, ctrl: bool, alt: bool, action: Action) -> Self {
+    const fn new(key: i32, shift: bool, ctrl: bool, alt: bool, command: fn() -> Command) -> Self {
         Self {
             key,
             shift,
             ctrl,
             alt,
-            action,
+            command,
         }
+    }
+
+    fn register(&self, window: &Window, id: i32) {
+        window.set_accelerator(
+            id,
+            self.key,
+            i32::from(self.shift),
+            i32::from(self.ctrl),
+            i32::from(self.alt),
+            1,
+        );
     }
 }
 
 const SHORTCUTS: &[Shortcut] = &[
-    Shortcut::new(b'T' as i32, false, true, false, Action::New),
-    Shortcut::new(b'N' as i32, true, true, false, Action::NewPrivate),
-    Shortcut::new(b'K' as i32, false, true, false, Action::Palette),
-    Shortcut::new(b'P' as i32, false, true, false, Action::Print),
-    Shortcut::new(b'J' as i32, false, true, false, Action::Downloads),
-    Shortcut::new(b'D' as i32, false, true, false, Action::Favorite),
-    Shortcut::new(b'B' as i32, true, true, false, Action::Compact),
-    Shortcut::new(0x25, true, true, false, Action::PreviousWorkspace),
-    Shortcut::new(0x27, true, true, false, Action::NextWorkspace),
-    Shortcut::new(b'W' as i32, false, true, false, Action::Close),
-    Shortcut::new(b'T' as i32, true, true, false, Action::Reopen),
-    Shortcut::new(0x09, false, true, false, Action::Next),
-    Shortcut::new(0x09, true, true, false, Action::Previous),
-    Shortcut::new(b'L' as i32, false, true, false, Action::Focus),
-    Shortcut::new(0xbc, false, true, false, Action::Settings),
-    Shortcut::new(0x25, false, false, true, Action::Back),
-    Shortcut::new(0x27, false, false, true, Action::Forward),
-    Shortcut::new(b'R' as i32, false, true, false, Action::Reload),
-    Shortcut::new(0x74, false, false, false, Action::Reload),
+    Shortcut::new(b'T' as i32, false, true, false, || Command::New),
+    Shortcut::new(b'N' as i32, true, true, false, || Command::NewPrivate),
+    Shortcut::new(b'K' as i32, false, true, false, || {
+        Command::Show(Popup::Palette)
+    }),
+    Shortcut::new(b'P' as i32, false, true, false, || Command::Print),
+    Shortcut::new(b'J' as i32, false, true, false, || {
+        Command::Show(Popup::Downloads)
+    }),
+    Shortcut::new(b'H' as i32, false, true, false, || {
+        Command::OpenPage(Page::History)
+    }),
+    Shortcut::new(b'O' as i32, true, true, false, || {
+        Command::OpenPage(Page::Favourites)
+    }),
+    Shortcut::new(b'D' as i32, false, true, false, || {
+        Command::Active(TabAct::Favourite)
+    }),
+    Shortcut::new(b'B' as i32, true, true, false, || Command::ToggleSidebar),
+    Shortcut::new(0x25, true, true, false, || Command::CycleWorkspace(-1)),
+    Shortcut::new(0x27, true, true, false, || Command::CycleWorkspace(1)),
+    Shortcut::new(0x21, true, true, false, || Command::Active(TabAct::Up)),
+    Shortcut::new(0x22, true, true, false, || Command::Active(TabAct::Down)),
+    Shortcut::new(b'W' as i32, false, true, false, || Command::Close),
+    Shortcut::new(b'T' as i32, true, true, false, || Command::Reopen),
+    Shortcut::new(0x09, false, true, false, || Command::Next),
+    Shortcut::new(0x09, true, true, false, || Command::Previous),
+    Shortcut::new(b'L' as i32, false, true, false, || {
+        Command::Show(Popup::Address)
+    }),
+    Shortcut::new(0xbc, false, true, false, || {
+        Command::OpenPage(Page::Settings(Section::General))
+    }),
+    Shortcut::new(b'F' as i32, false, true, false, || Command::Find),
+    Shortcut::new(0xbb, false, true, false, || Command::Zoom(Zoom::In)),
+    Shortcut::new(0xbb, true, true, false, || Command::Zoom(Zoom::In)),
+    Shortcut::new(0x6b, false, true, false, || Command::Zoom(Zoom::In)),
+    Shortcut::new(0xbd, false, true, false, || Command::Zoom(Zoom::Out)),
+    Shortcut::new(0x6d, false, true, false, || Command::Zoom(Zoom::Out)),
+    Shortcut::new(b'0' as i32, false, true, false, || {
+        Command::Zoom(Zoom::Reset)
+    }),
+    Shortcut::new(0x60, false, true, false, || Command::Zoom(Zoom::Reset)),
+    Shortcut::new(0x25, false, false, true, || Command::Back),
+    Shortcut::new(0x27, false, false, true, || Command::Forward),
+    Shortcut::new(b'R' as i32, false, true, false, || Command::Reload),
+    Shortcut::new(0x74, false, false, false, || Command::Reload),
 ];
 
+fn shortcut_for(wanted: &Command) -> Option<&'static Shortcut> {
+    SHORTCUTS
+        .iter()
+        .find(|shortcut| (shortcut.command)() == *wanted)
+}
+
 pub fn accelerator(id: i32) -> i32 {
-    let shortcut = id
-        .checked_sub(ACCELERATOR_START)
-        .and_then(|index| usize::try_from(index).ok())
-        .and_then(|index| SHORTCUTS.get(index));
-    if let Some(shortcut) = shortcut {
-        shortcut.action.run();
-        return 1;
+    let key = match id - KEY_START {
+        0 => Some(Key::Escape),
+        1 => Some(Key::Up),
+        2 => Some(Key::Down),
+        _ => None,
+    };
+    let shortcut = || {
+        let index = usize::try_from(id.checked_sub(ACCELERATOR_START)?).ok()?;
+        SHORTCUTS.get(index).map(|shortcut| (shortcut.command)())
+    };
+    let Some(wanted) = key.map(Command::Key).or_else(shortcut) else {
+        return 0;
+    };
+    command(wanted);
+    1
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shortcuts_are_unique_and_shown_where_they_apply() {
+        for (index, a) in SHORTCUTS.iter().enumerate() {
+            for b in &SHORTCUTS[index + 1..] {
+                assert!((a.key, a.shift, a.ctrl, a.alt) != (b.key, b.shift, b.ctrl, b.alt));
+            }
+            // Menus name at least one key of every shortcut they offer.
+            let command = (a.command)();
+            assert!(shortcut_for(&command).is_some());
+        }
+        assert!(ACCELERATOR_START + (SHORTCUTS.len() as i32) < KEY_START);
+        for command in [
+            Command::New,
+            Command::Find,
+            Command::Print,
+            Command::Active(TabAct::Up),
+            Command::OpenPage(Page::History),
+        ] {
+            assert!(!screens::keys(&command).is_empty());
+            assert!(shortcut_for(&command).is_some());
+        }
     }
-    0
 }

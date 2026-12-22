@@ -1,6 +1,31 @@
 //! Pure policy for the UI thread. The caller owns all CEF handles and timers.
 use crate::core::Id;
-use std::{env, fmt, time::Duration};
+use serde::{Deserialize, Serialize};
+use std::{env, time::Duration};
+
+/// When eligible tabs go to sleep by themselves. Zero turns a limit off.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct Limits {
+    pub idle_minutes: u32,
+    pub memory_gb: u32,
+    pub loaded: u32,
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        Self {
+            idle_minutes: 30,
+            memory_gb: 2,
+            loaded: 12,
+        }
+    }
+}
+
+impl Limits {
+    pub const IDLE: [u32; 4] = [10, 30, 60, 0];
+    pub const MEMORY: [u32; 4] = [1, 2, 4, 0];
+    pub const LOADED: [u32; 4] = [6, 12, 24, 0];
+}
 
 #[derive(Clone, Copy, Debug)]
 pub struct Policy {
@@ -16,7 +41,7 @@ pub struct Candidate {
     pub active: bool,
     pub loading: bool,
     pub protected: bool,
-    /// Explicit informed consent for this document. Reset on navigation.
+    /// The user marked this tab, and its page can come back unchanged.
     pub consented: bool,
     pub media: bool,
     /// Time since this page last left the foreground.
@@ -32,28 +57,27 @@ pub enum Reason {
     Idle,
 }
 
-impl fmt::Display for Reason {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(match self {
-            Self::Budget => "memory budget",
-            Self::Count => "live tab limit",
-            Self::Idle => "idle timeout",
-        })
-    }
-}
-
 impl Policy {
-    pub fn from_env() -> Self {
-        let value = |name, default| {
+    /// The environment overrides the settings, for the checks.
+    pub fn new(limits: &Limits) -> Self {
+        let value = |name, default: u64| {
             env::var(name)
                 .ok()
                 .and_then(|v| v.parse::<u64>().ok())
                 .unwrap_or(default)
         };
         Self {
-            budget_mib: value("COEUR_BROWSER_BUDGET_MIB", 2048),
-            max_live: value("COEUR_BROWSER_MAX_LIVE", 12).try_into().unwrap_or(12),
-            idle: Duration::from_secs(value("COEUR_BROWSER_IDLE_SECS", 1800)),
+            budget_mib: value(
+                "COEUR_BROWSER_BUDGET_MIB",
+                u64::from(limits.memory_gb) * 1024,
+            ),
+            max_live: value("COEUR_BROWSER_MAX_LIVE", limits.loaded.into())
+                .try_into()
+                .unwrap_or(12),
+            idle: Duration::from_secs(value(
+                "COEUR_BROWSER_IDLE_SECS",
+                u64::from(limits.idle_minutes) * 60,
+            )),
             cooldown: Duration::from_secs(value("COEUR_BROWSER_COOLDOWN_SECS", 60).max(1)),
         }
     }

@@ -1,8 +1,8 @@
-use cef::{ButtonState, ImplLabelButton, ImplWindow, LabelButton, Window, sys::cef_color_id_t::*};
+use cef::{ImplWindow, Window, sys::cef_color_id_t::*};
 use url::Url;
 
 use super::art::{Fills, Icon};
-use crate::core::{Id, MAX_WORKSPACES, Theme, clean_label};
+use crate::core::{TINTS, Theme, clean_label};
 
 // Text sizes are whole pixels in CEF. 14px is the Windows 11 body size and the
 // closest match for the 13.5px labels of the reference design.
@@ -16,7 +16,6 @@ pub(super) const BAR_HEIGHT: i32 = 40;
 pub(super) const PAGE_RADIUS: i32 = 10;
 pub(super) const ADDRESS_WIDTH: i32 = 560;
 pub(super) const ADDRESS_HEIGHT: i32 = 30;
-pub(super) const MAX_ROWS: usize = 28;
 const SITE_LIMIT: usize = 40;
 
 const CLEAR: u32 = 0;
@@ -44,29 +43,65 @@ pub(super) struct Palette {
     pub caption_hover: u32,
     /// Opaque because a native text field paints over it.
     pub field: u32,
-    pub field_hover: u32,
     pub ring: u32,
+    /// Workspace indicator, also used for the main button of a panel.
+    pub dot: u32,
 }
 
-// Ground, text, muted text and indicator of each workspace. The first three
-// rows of each theme come from the reference design; the light green and
-// pink indicators are slightly darker to keep a 3:1 contrast.
-const DARK: [[u32; 4]; MAX_WORKSPACES] = [
+/// Colors of a surface that lies above the shell: a floating panel or a page.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct Look {
+    pub dark: bool,
+    pub ground: u32,
+    pub ink: u32,
+    pub muted: u32,
+    pub line: u32,
+    pub edge: u32,
+    pub field: u32,
+    /// Translucent, painted over a row and its text.
+    pub hover: u32,
+    pub dot: u32,
+    pub on_dot: u32,
+    pub bad: u32,
+    pub star: u32,
+    pub track: u32,
+}
+
+impl Look {
+    /// Color of the mark that shows the position in a list.
+    pub fn scroll_mark(&self) -> u32 {
+        blend(self.ground, (self.muted & 0x00ffffff) | 0x99000000)
+    }
+}
+
+pub(super) const DANGER: u32 = 0xffc42b1c;
+pub(super) const ON_DANGER: u32 = WHITE;
+
+/// Colors of the private tabs, after those of the workspaces.
+pub(super) const PRIVATE: usize = TINTS;
+
+// Ground, text, muted text and indicator of each color, from the reference
+// design. The last row belongs to private tabs.
+const DARK: [[u32; 4]; TINTS + 1] = [
     [0xff1d2033, 0xffe4e7f8, 0xffa7aed6, 0xff8393f2],
     [0xff19241c, 0xffddebe0, 0xff9cbba4, 0xff6dc287],
     [0xff2a1a20, 0xfff3dee3, 0xffcfa1ad, 0xffe7819a],
     [0xff282016, 0xfff3e8d7, 0xffc9b08a, 0xffe0ae63],
     [0xff152528, 0xffd9ecef, 0xff93b9c0, 0xff62b9c4],
     [0xff251c31, 0xffece2f7, 0xffb9a4d2, 0xffb58be0],
+    [0xff17171a, 0xffe9e8ee, 0xffaba9b5, 0xffc9c6d6],
 ];
-const LIGHT: [[u32; 4]; MAX_WORKSPACES] = [
+const LIGHT: [[u32; 4]; TINTS + 1] = [
     [0xffcbd3f0, 0xff1a1f3d, 0xff3a426e, 0xff4c5fc9],
-    [0xffcfdcca, 0xff17281c, 0xff33503b, 0xff3a8551],
-    [0xffebd0d3, 0xff3a1a22, 0xff6a3442, 0xffbb556b],
-    [0xffecdcbf, 0xff33240e, 0xff614a24, 0xffa06c1c],
-    [0xffc6dfe2, 0xff12292d, 0xff2c5058, 0xff2b7f8b],
+    [0xffcfdcca, 0xff17281c, 0xff33503b, 0xff33754a],
+    [0xffebd0d3, 0xff3a1a22, 0xff6a3442, 0xffa8465c],
+    [0xffecdcbf, 0xff33240e, 0xff614a24, 0xff8a5a12],
+    [0xffc6dfe2, 0xff12292d, 0xff2c5058, 0xff23707b],
     [0xffdccfeb, 0xff29193a, 0xff533b6c, 0xff8450b8],
+    [0xffd6d5da, 0xff1d1c22, 0xff4a4853, 0xff4f4c5b],
 ];
+pub(super) const TINT_NAMES: [&str; TINTS] =
+    ["Periwinkle", "Green", "Pink", "Amber", "Teal", "Violet"];
 
 const fn white(alpha: u32) -> u32 {
     (alpha << 24) | 0x00ffffff
@@ -83,13 +118,18 @@ pub(super) fn blend(under: u32, over: u32) -> u32 {
     out
 }
 
-/// Workspace IDs are stable, so a workspace keeps its color when reordered.
-pub(super) fn workspace_dot(theme: Theme, workspace: Id) -> u32 {
-    tones(theme, workspace)[3]
+const fn with_alpha(color: u32, alpha: u32) -> u32 {
+    (alpha << 24) | (color & 0x00ffffff)
 }
 
-fn tones(theme: Theme, workspace: Id) -> [u32; 4] {
-    let index = (workspace % MAX_WORKSPACES as Id) as usize;
+/// Ground and indicator of a workspace color.
+pub(super) fn swatch(theme: Theme, tint: usize) -> (u32, u32) {
+    let [ground, _, _, dot] = tones(theme, tint);
+    (ground, dot)
+}
+
+fn tones(theme: Theme, tint: usize) -> [u32; 4] {
+    let index = tint.min(PRIVATE);
     match theme {
         Theme::Dark => DARK[index],
         Theme::Light => LIGHT[index],
@@ -97,8 +137,8 @@ fn tones(theme: Theme, workspace: Id) -> [u32; 4] {
 }
 
 impl Palette {
-    pub fn of(theme: Theme, workspace: Id) -> Self {
-        let [ground, text, muted, _] = tones(theme, workspace);
+    pub fn of(theme: Theme, tint: usize) -> Self {
+        let [ground, text, muted, dot] = tones(theme, tint);
         let common = Self {
             dark: true,
             ground,
@@ -117,8 +157,8 @@ impl Palette {
             control_pressed: white(36),
             caption_hover: white(20),
             field: blend(ground, white(18)),
-            field_hover: blend(ground, white(28)),
             ring: white(46),
+            dot,
         };
         match theme {
             Theme::Dark => common,
@@ -137,10 +177,80 @@ impl Palette {
                 control_pressed: white(166),
                 caption_hover: white(115),
                 field: blend(ground, white(128)),
-                field_hover: blend(ground, white(166)),
                 ring: white(191),
                 ..common
             },
+        }
+    }
+
+    /// Colors of the parts that sit directly on the window.
+    pub fn shell(&self) -> Look {
+        Look {
+            ground: self.ground,
+            field: self.field,
+            hover: self.row_hover,
+            ..self.panel()
+        }
+    }
+
+    /// Colors of a floating panel.
+    pub fn panel(&self) -> Look {
+        let (ground, edge, field, line) = if self.dark {
+            (white(18), white(51), white(33), white(31))
+        } else {
+            (
+                white(184),
+                with_alpha(self.text, 77),
+                white(51),
+                with_alpha(self.text, 46),
+            )
+        };
+        let panel = blend(self.ground, ground);
+        Look {
+            dark: self.dark,
+            ground: panel,
+            ink: self.text,
+            muted: self.muted,
+            line: blend(if self.dark { panel } else { self.ground }, line),
+            edge: blend(self.ground, edge),
+            field: blend(self.ground, field),
+            hover: if self.dark {
+                white(20)
+            } else {
+                with_alpha(self.text, 22)
+            },
+            dot: self.dot,
+            on_dot: if self.dark { 0xff17131a } else { WHITE },
+            bad: if self.dark { 0xffff9c8f } else { 0xffa3261a },
+            star: self.star,
+            track: if self.dark { white(61) } else { 0x47000000 },
+        }
+    }
+
+    /// Colors of a page drawn by the browser itself.
+    pub fn page(&self) -> Look {
+        let look = self.panel();
+        if self.dark {
+            Look {
+                ground: 0xff1c1b21,
+                ink: 0xffeceaf2,
+                muted: 0xffb2afbd,
+                line: 0xff34323c,
+                edge: 0xff34323c,
+                field: 0xff26252c,
+                ..look
+            }
+        } else {
+            Look {
+                ground: WHITE,
+                ink: 0xff1f1d24,
+                muted: 0xff5d5966,
+                line: 0xffe2e0e6,
+                edge: 0xffe2e0e6,
+                field: 0xfff6f5f7,
+                hover: 0x141f1d24,
+                ..look
+            }
         }
     }
 
@@ -157,18 +267,8 @@ impl Palette {
         (115 << 24) | (self.text & 0x00ffffff)
     }
 
-    pub fn button(&self, button: &LabelButton) {
-        for state in [
-            ButtonState::NORMAL,
-            ButtonState::HOVERED,
-            ButtonState::PRESSED,
-        ] {
-            button.set_text_color(state, self.text);
-        }
-        button.set_text_color(ButtonState::DISABLED, self.muted);
-    }
-
     pub fn install(&self, window: &Window) {
+        let panel = self.panel();
         for (key, color) in [
             (CEF_ColorPrimaryBackground, self.ground),
             (CEF_ColorPrimaryForeground, self.text),
@@ -177,44 +277,28 @@ impl Palette {
             (CEF_ColorTextfieldForeground, self.text),
             (CEF_ColorTextfieldForegroundPlaceholder, self.muted),
             (CEF_ColorTextfieldBackground, self.field),
-            (CEF_ColorTextfieldOutline, self.field),
+            (CEF_ColorTextfieldOutline, CLEAR),
             (CEF_ColorFocusableBorderFocused, self.focus),
             (CEF_ColorTextfieldSelectionBackground, self.focus),
             (
                 CEF_ColorTextfieldSelectionForeground,
                 if self.dark { 0xff10131f } else { WHITE },
             ),
-            (CEF_ColorMenuBackground, self.field),
-            (CEF_ColorMenuBorder, self.outline),
-            (CEF_ColorMenuSeparator, blend(self.field, self.line)),
+            (CEF_ColorMenuBackground, panel.ground),
+            (CEF_ColorMenuBorder, panel.edge),
+            (CEF_ColorMenuSeparator, panel.line),
             (CEF_ColorMenuItemForeground, self.text),
             (CEF_ColorMenuItemForegroundSecondary, self.muted),
             (CEF_ColorMenuItemForegroundDisabled, self.muted),
             (CEF_ColorMenuItemForegroundSelected, self.text),
             (
                 CEF_ColorMenuItemBackgroundSelected,
-                blend(self.field, self.control_hover),
+                blend(panel.ground, panel.hover),
             ),
         ] {
             window.set_theme_color(key as i32, color);
         }
         window.theme_changed();
-    }
-}
-
-pub(super) fn page_start(index: usize, count: usize) -> usize {
-    index / count * count
-}
-
-/// Rows that fit between the fixed parts of the sidebar. The pager takes one
-/// row when the tabs do not all fit.
-pub(super) fn row_capacity(window_height: i32, tabs: usize) -> usize {
-    let fixed = 6 + BAR_HEIGHT + 14 + 52 + 14 + ROW_HEIGHT + 14 + BAR_HEIGHT + 10;
-    let rows = ((window_height - fixed) / (ROW_HEIGHT + ROW_GAP)).max(2) as usize;
-    if tabs <= rows.min(MAX_ROWS) {
-        rows.min(MAX_ROWS)
-    } else {
-        (rows - 1).min(MAX_ROWS)
     }
 }
 
@@ -330,10 +414,11 @@ mod tests {
     }
 
     #[test]
-    fn every_workspace_palette_meets_wcag_aa() {
+    fn every_palette_meets_wcag_aa() {
         for theme in [Theme::Dark, Theme::Light] {
-            for workspace in 0..MAX_WORKSPACES as Id {
-                let p = Palette::of(theme, workspace);
+            for tint in 0..=PRIVATE {
+                let p = Palette::of(theme, tint);
+                let (panel, page) = (p.panel(), p.page());
                 for (name, color, surface, minimum) in [
                     ("text", p.text, p.ground, 4.5),
                     (
@@ -346,13 +431,34 @@ mod tests {
                     ("muted", p.muted, p.ground, 4.5),
                     ("muted on hover", p.muted, blend(p.ground, p.row_hover), 4.5),
                     ("muted in field", p.muted, p.field, 4.5),
-                    ("muted in hovered field", p.muted, p.field_hover, 4.5),
                     ("focus", p.focus, p.ground, 3.0),
                     ("star", p.star, p.ground, 3.0),
-                    ("dot", workspace_dot(theme, workspace), p.ground, 3.0),
+                    ("dot", p.dot, p.ground, 3.0),
+                    ("panel text", panel.ink, panel.ground, 4.5),
+                    ("panel muted", panel.muted, panel.ground, 4.5),
+                    ("panel field", panel.muted, panel.field, 4.5),
+                    ("panel error", panel.bad, panel.ground, 4.5),
+                    ("panel indicator", panel.dot, panel.ground, 3.0),
+                    ("main button", panel.on_dot, panel.dot, 4.5),
+                    ("page text", page.ink, page.ground, 4.5),
+                    ("page muted", page.muted, page.ground, 4.5),
+                    ("page field", page.muted, page.field, 4.5),
+                    ("page indicator", page.dot, page.ground, 3.0),
+                    (
+                        "panel muted on hover",
+                        panel.muted,
+                        blend(panel.ground, panel.hover),
+                        4.5,
+                    ),
+                    (
+                        "page muted on hover",
+                        page.muted,
+                        blend(page.ground, page.hover),
+                        4.5,
+                    ),
                 ] {
                     let ratio = contrast(color, surface);
-                    assert!(ratio >= minimum, "{theme:?} {workspace} {name}: {ratio:.2}");
+                    assert!(ratio >= minimum, "{theme:?} {tint} {name}: {ratio:.2}");
                 }
             }
         }
@@ -363,22 +469,6 @@ mod tests {
         for host in ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l"] {
             assert!(contrast(site_color(host), WHITE) >= 4.5);
         }
-    }
-
-    #[test]
-    fn sidebar_pages_cover_the_active_index() {
-        for (index, first) in [(0, 0), (6, 0), (7, 7), (49, 49), (100, 98)] {
-            assert_eq!(page_start(index, 7), first);
-        }
-    }
-
-    #[test]
-    fn rows_fill_the_sidebar_and_reserve_the_pager() {
-        assert_eq!(row_capacity(760, 3), 14);
-        assert_eq!(row_capacity(760, 15), 13);
-        assert_eq!(row_capacity(470, 50), 5);
-        assert_eq!(row_capacity(100, 50), 1);
-        assert_eq!(row_capacity(4000, 500), MAX_ROWS);
     }
 
     #[test]

@@ -37,7 +37,9 @@ fn tick(shell: &mut Shell, phase: u32) {
     let base = shell.start.trim_end_matches("/start").to_owned();
     let page = |name: &str| format!("{base}/mark?{name}");
     let active = shell.session.active;
-    let ready = shell.live.get(&active).is_some_and(|p| !p.loading);
+    // A private tab has no page before its first address.
+    let empty = shell.session.active().url.is_empty();
+    let ready = shell.live.get(&active).map_or(empty, |p| !p.loading);
     let private: Vec<_> = shell
         .session
         .tabs

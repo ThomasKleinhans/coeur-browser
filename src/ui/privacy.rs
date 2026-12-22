@@ -30,7 +30,6 @@ impl Shell {
         }
         page.request = Some(Request {
             id: request,
-            question: core::permission_question(&origin, &wanted),
             origin,
             own,
             wanted,
@@ -66,34 +65,49 @@ impl Shell {
         }
     }
 
+    /// Forgets the answers given to one site.
+    pub(super) fn forget_site(&mut self, origin: &str) {
+        self.session.permissions.retain(|r| r.origin != origin);
+        engine::forget_site(origin);
+    }
+
     pub(super) fn reset_site(&mut self) {
         if let Some(origin) = core::origin(&self.session.active().url) {
-            self.session.permissions.retain(|r| r.origin != origin);
-            engine::forget_site(&origin);
-            self.error = "This site will ask again. Reload it to stop current use.".into();
+            self.forget_site(&origin);
+            self.message(
+                "This site will ask again. Reload it to stop current use.".to_owned(),
+                Some(("Reload", Command::Reload)),
+            );
         }
-        self.paint();
+    }
+
+    pub(super) fn set_permission(&mut self, permission: core::Permission, allow: Option<bool>) {
+        let session = &mut self.session;
+        let Some(origin) = core::origin(&session.active().url) else {
+            return;
+        };
+        if session.active().private || session.permission(&origin, permission) == allow {
+            return;
+        }
+        session.set_permission(&origin, permission, allow);
+        // Chromium asks again, and the stored answers apply to that question.
+        engine::forget_site(&origin);
+        self.message(
+            "Reload the page to apply the change.".to_owned(),
+            Some(("Reload", Command::Reload)),
+        );
     }
 
     pub(super) fn erase_history(&mut self) {
         self.session.erase_history();
-        self.error = if self.save_now() {
-            "History and recently closed tabs erased.".into()
+        self.say(if self.save_now() {
+            "History and recently closed tabs erased."
         } else {
-            "History erased here. It could not be saved yet and will be when you quit.".into()
-        };
-        self.paint();
+            "History erased here. It could not be saved yet and will be when you quit."
+        });
     }
 
-    pub(super) fn erase_data(&mut self, confirmed: bool) {
-        if !confirmed {
-            self.confirm_erase = true;
-            self.error =
-                "You will be signed out of sites. Tabs, favourites and downloaded files stay."
-                    .into();
-            self.paint();
-            return;
-        }
+    pub(super) fn erase_data(&mut self) {
         for rule in std::mem::take(&mut self.session.permissions) {
             engine::forget_site(&rule.origin);
         }
@@ -104,13 +118,11 @@ impl Shell {
         engine::erase_network_data();
         let marked = crate::profile_path()
             .is_some_and(|profile| crate::storage::request_erase(&profile).is_ok());
-        self.error = if self.save_now() && marked {
-            "History, cookies and cache erased. Quit the browser to erase the remaining site data."
+        self.say(if self.save_now() && marked {
+            "History, cookies and cache erased. Quit Coeur to erase the remaining site data."
         } else {
             "Some data could not be erased. Check access to the profile folder and try again."
-        }
-        .into();
-        self.paint();
+        });
     }
 
     /// Erased entries must not come back after a crash.

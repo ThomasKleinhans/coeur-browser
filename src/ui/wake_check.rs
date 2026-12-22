@@ -51,7 +51,7 @@ fn tick(shell: &mut Shell, phase: u32) {
         0 if at("start") => (vec![Go(page("long"))], 1, 200),
         1 if at("long") => (vec![], 2, 1000),
         2 => (vec![New], 3, 1000),
-        3 if active != FIRST => (vec![Select(FIRST), Sleep, Sleep], 4, 200),
+        3 if active != FIRST => (vec![Select(FIRST), Active(TabAct::Sleep)], 4, 200),
         4 if kept => (vec![], 5, 300),
         5 => (vec![Select(FIRST)], 6, 200),
         6 if at("long") && !kept => (vec![], 7, 1000),
@@ -60,10 +60,10 @@ fn tick(shell: &mut Shell, phase: u32) {
         9 => (vec![Forward], 10, 300),
         10 if at("long") => (vec![Go(page("submit"))], 11, 400),
         // A submitted form must stay loaded, even after an explicit request.
-        11 if at("submitted") => (vec![Sleep, Sleep], 12, 400),
+        11 if at("submitted") => (vec![Active(TabAct::Sleep)], 12, 400),
         12 if active == FIRST && !kept => (vec![Go(page("long?again"))], 13, 300),
         13 if at("long?again") => (vec![], 14, 1000),
-        14 => (vec![Sleep, Sleep], 15, 200),
+        14 => (vec![Active(TabAct::Sleep)], 15, 200),
         15 if kept => (vec![CloseWindow], 16, 1000),
         // Second launch: only the position survives, from the saved session.
         20 if active != FIRST => (vec![Select(FIRST)], 21, 200),

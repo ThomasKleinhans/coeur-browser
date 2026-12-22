@@ -102,7 +102,7 @@ wrap_permission_handler! {
             // Returning 0 refuses. Screen and system audio capture always end here.
             let table = [(2, Permission::Camera), (1, Permission::Microphone)];
             let Some(wanted) = known(requested, &table) else {
-                event(self.id, Event::Error("Screen capture is not available. The request was refused.".into()));
+                event(self.id, Event::Notice("Screen capture is not available. The request was refused.".into()));
                 return 0;
             };
             let (Some((origin, own)), Some(callback)) = (asker(browser, origin), callback) else { return 0 };

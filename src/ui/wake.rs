@@ -121,7 +121,10 @@ impl Shell {
         if event_pending(id)
             || id == self.session.active
             || self.shutdown_request.is_some()
-            || self.live.get(&id).is_none_or(|page| !page.can_sleep())
+            || self.live.get(&id).is_none_or(|page| {
+                let manual = self.resources.pending.get(&id) == Some(&resources::MANUAL);
+                !(page.can_sleep() || (manual && page.can_reload() && !page.activity.typed))
+            })
         {
             self.cancel_sleep(id);
             return;
@@ -164,8 +167,7 @@ impl Shell {
             self.asleep.insert(id, page);
         }
         self.resources.closed(id);
-        self.resources.sleeping.insert(id, reason);
-        self.resources.last_reason = Some(reason);
+        self.fell_asleep(id, reason);
         if self.shutdown_request.is_none() && id == self.session.active {
             self.show();
         } else {
@@ -204,7 +206,7 @@ impl Live {
     pub(super) fn restore_position(&mut self, url: &str) {
         if let Some(restore) = self.restore.take()
             && restore.url == url
-            && self.notice.is_empty()
+            && self.failure.is_none()
             && let Some(frame) = self.view.browser().and_then(|b| b.main_frame())
         {
             let script = restore_script(restore.position);

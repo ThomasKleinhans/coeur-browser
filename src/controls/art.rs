@@ -3,9 +3,10 @@ use cef::{
 };
 
 use super::text_mask::Letter;
+use std::cell::Cell;
 
 const SIDE: usize = 96;
-const ICONS: usize = 16;
+const ICONS: usize = 27;
 const MASKS: &[u8; ICONS * SIDE * SIDE] = include_bytes!("../../assets/shell/masks.bin");
 const SCALES: [f32; 4] = [1.0, 1.25, 1.5, 2.0];
 
@@ -14,20 +15,31 @@ const SCALES: [f32; 4] = [1.0, 1.25, 1.5, 2.0];
 pub(super) enum Icon {
     Back,
     Calendar,
+    Camera,
+    Down,
+    Up,
     Close,
+    Command,
     Download,
-    Extensions,
+    Folder,
     Forward,
     Globe,
     Lock,
     Mail,
+    Menu,
+    Microphone,
+    Minus,
     Music,
     Notes,
+    Pin,
     Add,
+    Private,
     Reload,
+    Search,
     Sidebar,
     StarFilled,
     Star,
+    Warning,
 }
 
 /// Window commands use one-pixel strokes at every display scale.
@@ -78,11 +90,25 @@ fn area(mask: &[u8], side: usize, x: f32, y: f32, size: f32, px: f32) -> f32 {
     sum / 255.0 / ((right - left) * (bottom - top))
 }
 
+thread_local! {
+    static ONLY: Cell<Option<f32>> = const { Cell::new(None) };
+}
+
+/// Draws the images made by `build` for one display scale only. Panels that are
+/// rebuilt when they open do not need the other three.
+pub(super) fn at_scale<T>(scale: f32, build: impl FnOnce() -> T) -> T {
+    let before = ONLY.replace(Some(scale));
+    let built = build();
+    ONLY.set(before);
+    built
+}
+
 /// `draw` receives a pixel center and the pixel size, in logical units, and
 /// composes premultiplied color.
 fn raster(width: i32, height: i32, draw: impl Fn(f32, f32, f32, &mut Pixel)) -> Option<Image> {
     let image = image_create()?;
-    for scale in SCALES {
+    let only = ONLY.get();
+    for &scale in only.as_ref().map_or(&SCALES[..], std::slice::from_ref) {
         let w = (width as f32 * scale).ceil() as i32;
         let h = (height as f32 * scale).ceil() as i32;
         let mut pixels = Vec::with_capacity((w * h * 4) as usize);
@@ -212,32 +238,6 @@ pub(super) fn leading(
     })
 }
 
-pub(super) fn dot(
-    side: (i32, i32),
-    active: bool,
-    color: u32,
-    ring: u32,
-    hover: u32,
-) -> Option<Image> {
-    let surface = Surface {
-        width: side.0,
-        height: side.1,
-        radius: 8.0,
-        fill: hover,
-        edge: 0,
-    };
-    let radius = if active { 6.5 } else { 4.0 };
-    raster(side.0, side.1, |x, y, px, pixel| {
-        surface.paint(x, y, px, pixel);
-        let distance = (x - side.0 as f32 / 2.0).hypot(y - side.1 as f32 / 2.0);
-        let disc = |r: f32| (0.5 + (r - distance) / px).clamp(0.0, 1.0);
-        if active {
-            pixel.over(ring, disc(radius + 3.0) - disc(radius));
-        }
-        pixel.over(color, disc(radius));
-    })
-}
-
 pub(super) fn divider(width: i32, height: i32, color: u32) -> Option<Image> {
     raster(width, height, |x, _, px, pixel| {
         let left = (width / 2) as f32;
@@ -312,6 +312,61 @@ pub(super) fn corner(
         let inner = rounded(x - 1.0, y - 1.0, 4.0 * r, 4.0 * r, r - 1.0, px);
         pixel.over(line, 1.0 - inner);
         pixel.over(ground, 1.0 - outer);
+    })
+}
+
+/// One corner of a floating panel: transparent outside, then edge and fill.
+pub(super) fn popup_corner(
+    side: i32,
+    right: bool,
+    bottom: bool,
+    fill: u32,
+    edge: u32,
+) -> Option<Image> {
+    let r = side as f32;
+    raster(side, side, |x, y, px, pixel| {
+        let x = if right { r - x } else { x };
+        let y = if bottom { r - y } else { y };
+        pixel.over(edge, rounded(x, y, 4.0 * r, 4.0 * r, r, px));
+        pixel.over(
+            fill,
+            rounded(x - 1.0, y - 1.0, 4.0 * r, 4.0 * r, r - 1.0, px),
+        );
+    })
+}
+
+/// A rounded tint that lets what is below show through. With `ground`, what
+/// lies outside the rounded shape is covered by that color.
+pub(super) fn tint(size: (i32, i32), radius: f32, tint: u32, ground: Option<u32>) -> Option<Image> {
+    let (w, h) = (size.0 as f32, size.1 as f32);
+    raster(size.0, size.1, |x, y, px, pixel| {
+        let inside = rounded(x, y, w, h, radius, px);
+        pixel.over(tint, inside);
+        if let Some(ground) = ground {
+            pixel.over(ground, 1.0 - inside);
+        }
+    })
+}
+
+/// Concentric discs, from the outside in: radius and color of each.
+pub(super) fn discs(side: (i32, i32), discs: &[(f32, u32)]) -> Option<Image> {
+    let center = (side.0 as f32 / 2.0, side.1 as f32 / 2.0);
+    raster(side.0, side.1, |x, y, px, pixel| {
+        let distance = (x - center.0).hypot(y - center.1);
+        for &(radius, color) in discs {
+            pixel.over(color, (0.5 + (radius - distance) / px).clamp(0.0, 1.0));
+        }
+    })
+}
+
+/// Rounded rectangles painted in order: position, size, radius and color.
+pub(super) type Block = ((f32, f32), (f32, f32), f32, u32);
+
+pub(super) fn blocks(size: (i32, i32), blocks: &[Block]) -> Option<Image> {
+    raster(size.0, size.1, |x, y, px, pixel| {
+        for &((left, top), (w, h), radius, color) in blocks {
+            pixel.over(color, rounded(x - left, y - top, w, h, radius, px));
+        }
     })
 }
 

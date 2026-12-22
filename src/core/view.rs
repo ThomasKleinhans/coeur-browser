@@ -1,0 +1,165 @@
+//! What the browser can show around the page, and how each part is addressed.
+use super::{Id, Permission};
+
+/// A panel above the shell. Only one is open at a time.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Popup {
+    Menu,
+    Address,
+    Palette,
+    Site,
+    Downloads,
+    NewSpace,
+    EditSpace(Id),
+    Erase,
+    Quit,
+}
+
+/// A page drawn by the browser itself, without a renderer.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Page {
+    Favourites,
+    History,
+    Settings(Section),
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum Section {
+    #[default]
+    General,
+    Appearance,
+    Privacy,
+    Memory,
+    Shortcuts,
+}
+
+impl Section {
+    pub const ALL: [Self; 5] = [
+        Self::General,
+        Self::Appearance,
+        Self::Privacy,
+        Self::Memory,
+        Self::Shortcuts,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::General => "General",
+            Self::Appearance => "Appearance",
+            Self::Privacy => "Privacy",
+            Self::Memory => "Sleep and memory",
+            Self::Shortcuts => "Shortcuts",
+        }
+    }
+}
+
+/// Text fields that report what is typed.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Field {
+    Address,
+    Palette,
+    Find,
+    SpaceName,
+    Favourites,
+    History,
+    SearchUrl,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Key {
+    Escape,
+    Up,
+    Down,
+}
+
+/// A setting chosen from a short list.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Choice {
+    Search,
+    Idle,
+    Memory,
+    Loaded,
+    Permission(Permission),
+}
+
+/// What can be done to one tab, selected or not.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum TabAct {
+    Pin,
+    Favourite,
+    Up,
+    Down,
+    To(Id),
+    ToNew,
+    Sleep,
+    AutoSleep,
+    KeepAwake,
+    Close,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Zoom {
+    In,
+    Out,
+    Reset,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum FailureKind {
+    NotFound,
+    Offline,
+    Refused,
+    Slow,
+    Insecure,
+    Crashed,
+    Other,
+}
+
+/// Why the selected page is not shown.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Failure {
+    pub kind: FailureKind,
+    pub code: String,
+}
+
+const ZOOM_LIMITS: (i32, i32) = (30, 300);
+
+/// Chromium stores zoom as a power of 1.2.
+pub fn zoom_percent(level: f64) -> i32 {
+    (1.2_f64.powf(level) * 100.0).round() as i32
+}
+
+pub fn zoom_level(percent: i32) -> f64 {
+    (f64::from(percent) / 100.0).ln() / 1.2_f64.ln()
+}
+
+impl Zoom {
+    /// The next multiple of ten in that direction.
+    pub fn apply(self, percent: i32) -> i32 {
+        let next = match self {
+            Self::In => (percent / 10 + 1) * 10,
+            Self::Out => (percent - 1).div_euclid(10) * 10,
+            Self::Reset => 100,
+        };
+        next.clamp(ZOOM_LIMITS.0, ZOOM_LIMITS.1)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn zoom_moves_by_tens_and_survives_the_engine_scale() {
+        assert_eq!(Zoom::In.apply(100), 110);
+        assert_eq!(Zoom::Out.apply(100), 90);
+        assert_eq!(Zoom::In.apply(67), 70);
+        assert_eq!(Zoom::Out.apply(67), 60);
+        assert_eq!(Zoom::Out.apply(30), 30);
+        assert_eq!(Zoom::In.apply(300), 300);
+        assert_eq!(Zoom::Reset.apply(250), 100);
+        for percent in (30..=300).step_by(10) {
+            assert_eq!(zoom_percent(zoom_level(percent)), percent);
+        }
+    }
+}

@@ -2,7 +2,8 @@
 //! holds no browser or window references and stops rescheduling on exit.
 use super::*;
 use crate::{
-    core::Tab,
+    controls::{TabState, Usage},
+    core::{Limits, Tab},
     monitor::Monitor,
     policy::{Candidate, Policy, Reason},
 };
@@ -11,9 +12,13 @@ use std::time::{Duration, Instant};
 /// Pending reason of a page closed for good with its window.
 pub(super) const WINDOW_CLOSE: &str = "window close";
 
+/// Reason of a sleep asked by the user.
+pub(super) const MANUAL: &str = "You asked for it.";
+
 pub(super) struct Activity {
-    pub(super) allowed: bool,
     pub(super) interacted: bool,
+    /// Text may have been typed, which a reload would lose.
+    pub(super) typed: bool,
     pub(super) capture: bool,
     created: Instant,
     hidden: Instant,
@@ -23,8 +28,8 @@ impl Activity {
     pub(super) fn new() -> Self {
         let now = Instant::now();
         Self {
-            allowed: false,
             interacted: false,
+            typed: false,
             capture: false,
             created: now,
             hidden: now,
@@ -36,12 +41,12 @@ pub(super) struct Manager {
     pub(super) policy: Policy,
     monitor: Monitor,
     selected: Option<Id>,
-    pub(super) confirm: Option<(Id, bool)>,
     // A beforeunload veto has no completion notification. Keep the intent
     // until the host actually closes so a late Ready can never delete a tab.
     pub(super) pending: HashMap<Id, &'static str>,
     pub(super) sleeping: HashMap<Id, &'static str>,
-    pub(super) last_reason: Option<&'static str>,
+    /// What the settings say about the last tab put to sleep.
+    pub(super) last: Option<String>,
     last_close: Option<Instant>,
     pub(super) probes: HashMap<Id, wake::Probe>,
     /// Renderers this shell asked Chromium to end. Other exits are crashes.
@@ -49,15 +54,14 @@ pub(super) struct Manager {
 }
 
 impl Manager {
-    pub(super) fn new() -> Self {
+    pub(super) fn new(limits: &Limits) -> Self {
         Self {
-            policy: Policy::from_env(),
+            policy: Policy::new(limits),
             monitor: Monitor::start(),
             selected: None,
-            confirm: None,
             pending: HashMap::new(),
             sleeping: HashMap::new(),
-            last_reason: None,
+            last: None,
             last_close: None,
             probes: HashMap::new(),
             releasing: HashSet::new(),
@@ -95,142 +99,125 @@ impl Shell {
         let active = self.session.active;
         let old = self.resources.selected.replace(active);
         if old != Some(active) {
-            self.resources.confirm = None;
             if let Some(page) = old.and_then(|id| self.live.get_mut(&id)) {
                 page.activity.hidden = Instant::now();
             }
-            if let Some(page) = self.live.get_mut(&active) {
-                page.activity.allowed = false;
-                if let Some(request) = &mut page.request {
-                    request.shown = Instant::now();
-                }
+            if let Some(page) = self.live.get_mut(&active)
+                && let Some(request) = &mut page.request
+            {
+                request.shown = Instant::now();
             }
         }
     }
 
-    pub(super) fn tab_label(&self, tab: &Tab) -> String {
-        let prefix = if self.resources.pending.contains_key(&tab.id) {
-            "[?] "
+    pub(super) fn tab_item(&self, tab: &Tab) -> TabItem {
+        let page = self.live.get(&tab.id);
+        let state = if self.resources.pending.contains_key(&tab.id) {
+            TabState::Closing
         } else if self.resources.sleeping.contains_key(&tab.id) {
-            "[Z] "
-        } else if !self.live.contains_key(&tab.id) {
-            "[-] "
-        } else if tab.pinned {
-            "[•] "
-        } else if tab.protected {
-            "[P] "
-        } else if self.live[&tab.id].loading {
-            "[…] "
-        } else if !self.live[&tab.id].notice.is_empty() {
-            "[!] "
-        } else if self.live[&tab.id].activity.allowed {
-            "[A] "
-        } else {
-            "[L] "
-        };
-        let title = match tab.shown_title() {
-            title if title.is_empty() => "Untitled".into(),
-            title => title,
-        };
-        let title: String = title
-            .chars()
-            .filter(|c| {
-                !matches!(*c as u32,
-            0x061c | 0x200e..=0x200f | 0x202a..=0x202e | 0x2066..=0x2069)
-            })
-            .collect();
-        format!("{prefix}{title}")
-    }
-
-    pub(super) fn resource_summary(&self) -> Option<&'static str> {
-        let r = &self.resources;
-        let active = self.session.active();
-        let allowed = self
-            .live
-            .get(&active.id)
-            .is_some_and(|p| p.activity.allowed);
-        let confirm = r
-            .confirm
-            .filter(|(id, _)| *id == active.id)
-            .map(|(_, manual)| manual);
-        let metrics = r.monitor.latest().filter(|s| s.complete).map_or_else(
-            || "Measurement unavailable".to_owned(),
-            |s| {
-                format!(
-                    "{} MiB private · {:.1}% CPU · {} processes",
-                    s.private_bytes >> 20,
-                    s.cpu_percent,
-                    s.processes
-                )
-            },
-        );
-        let detail = if !r.pending.is_empty() {
-            " · closing"
-        } else {
-            ""
-        };
-        let summary = format!(
-            "{metrics} · {} live · {} asleep · {}{detail}",
-            self.live.len(),
-            r.sleeping.len(),
-            r.last_reason.unwrap_or("no tab put to sleep")
-        );
-        self.controls
-            .resources(&summary, active.protected, allowed, confirm);
-        confirm.map(
-            |_| "The page reloads later at the same place, with its history. Unsaved input can be lost and media stops.",
-        )
-    }
-
-    pub(super) fn toggle_protection(&mut self) {
-        let id = self.session.active;
-        if let Some(tab) = self.session.tabs.iter_mut().find(|t| t.id == id) {
-            tab.protected = !tab.protected;
-        }
-        if let Some(page) = self.live.get_mut(&id) {
-            page.activity.allowed = false;
-        }
-        self.error.clear();
-        if self.resources.pending.contains_key(&id) {
-            self.error = "Another tab is already going to sleep. This tab stays loaded.".into();
-        }
-        self.paint();
-    }
-
-    pub(super) fn request_sleep(&mut self, manual: bool) {
-        let id = self.session.active;
-        let confirmed = self.resources.confirm.take() == Some((id, manual));
-        self.error.clear();
-        if !manual && self.live.get(&id).is_some_and(|p| p.activity.allowed) {
-            if let Some(p) = self.live.get_mut(&id) {
-                p.activity.allowed = false;
+            TabState::Asleep
+        } else if let Some(page) = page {
+            if page.loading {
+                TabState::Loading
+            } else if page.failure.is_some() {
+                TabState::Failed
+            } else {
+                TabState::Ready
             }
-        } else if event_pending(id)
-            || (self.session.active().protected || self.session.active().pinned)
-            || self.resources.pending.contains_key(&id)
-            || self.sources.values().any(|&tab| tab == id)
-            || self.live.get(&id).is_none_or(|p| !p.can_sleep())
-        {
-            self.error =
-                "This page cannot sleep: it is protected, busy, edited or unavailable.".into();
-        } else if manual && self.session.workspace_tabs().count() < 2 {
-            self.error = "Open another tab before putting this one to sleep.".into();
-        } else if !confirmed {
-            self.resources.confirm = Some((id, manual));
-        } else if manual {
+        } else if tab.url.is_empty() {
+            TabState::Ready
+        } else {
+            TabState::NotLoaded
+        };
+        let site = site(&tab.url);
+        let title = core::clean_label(&tab.shown_title(), 160);
+        TabItem {
+            id: tab.id,
+            title: match (title.is_empty(), site.is_empty()) {
+                (false, _) => title,
+                (true, false) => site.clone(),
+                _ if tab.private => "Private tab".to_owned(),
+                _ => "Untitled".to_owned(),
+            },
+            site,
+            state,
+            pinned: tab.pinned,
+            private: tab.private,
+            awake: tab.protected,
+            auto_sleep: tab.auto_sleep,
+        }
+    }
+
+    pub(super) fn usage(&self) -> Option<Usage> {
+        let sample = self.resources.monitor.latest().filter(|s| s.complete)?;
+        Some(Usage {
+            megabytes: sample.private_bytes >> 20,
+            cpu: sample.cpu_percent,
+        })
+    }
+
+    /// Sleep asked for one tab. Text typed in a page would be lost, so such a
+    /// page stays loaded.
+    pub(super) fn request_sleep(&mut self, id: Id) {
+        let Some(tab) = self.session.tabs.iter().find(|t| t.id == id) else {
+            return;
+        };
+        let refusal = match self.live.get(&id) {
+            None => return,
+            _ if tab.protected => Some("This tab is kept awake. Right-click it to change that."),
+            _ if self.sources.values().any(|&source| source == id) => {
+                Some("This tab is downloading a file and stays loaded.")
+            }
+            Some(page) if page.activity.typed => {
+                Some("Text may have been typed in this page. It stays loaded.")
+            }
+            Some(page)
+                if event_pending(id)
+                    || self.resources.pending.contains_key(&id)
+                    || !page.can_reload() =>
+            {
+                Some("This page is busy and cannot sleep now.")
+            }
+            _ if id == self.session.active && self.session.workspace_tabs().count() < 2 => {
+                Some("Open another tab before putting this one to sleep.")
+            }
+            _ => None,
+        };
+        if let Some(refusal) = refusal {
+            self.say(refusal);
+            return;
+        }
+        if id == self.session.active {
             self.session.cycle(1);
             self.show();
-            if self.live.contains_key(&self.session.active) {
-                self.begin_sleep(id, "manual");
-            } else {
+            let ready = self.session.active().url.is_empty()
+                || self.live.contains_key(&self.session.active);
+            if !ready {
                 self.session.select(id);
                 self.show();
-                self.error = "Could not switch to another tab. Sleep cancelled.".into();
+                self.say("Could not switch to another tab. Sleep cancelled.");
+                return;
             }
-        } else if let Some(p) = self.live.get_mut(&id) {
-            p.activity.allowed = true;
         }
-        self.paint();
+        self.asked_to_sleep = Some(id);
+        self.begin_sleep(id, MANUAL);
+    }
+
+    /// Records why a tab went to sleep, for the settings.
+    pub(super) fn fell_asleep(&mut self, id: Id, reason: &'static str) {
+        self.resources.sleeping.insert(id, reason);
+        let title = self
+            .session
+            .tabs
+            .iter()
+            .find(|t| t.id == id)
+            .map(|t| self.tab_item(t).title)
+            .unwrap_or_default();
+        self.resources.last = Some(format!("Last put to sleep: {title}. {reason}"));
+        if self.asked_to_sleep == Some(id) {
+            self.asked_to_sleep = None;
+            self.say("Tab asleep. It will reopen at the same place.");
+        }
     }
 
     fn begin_sleep(&mut self, id: Id, reason: &'static str) {
@@ -244,22 +231,22 @@ impl Shell {
                 .tabs
                 .iter()
                 .find(|t| t.id == id)
-                .is_none_or(|t| t.protected || t.pinned)
+                .is_none_or(|t| t.protected)
         {
             return;
         }
-        if let Some(page) = self.live.get_mut(&id)
-            && page.can_sleep()
+        let manual = reason == MANUAL;
+        if let Some(page) = self.live.get(&id)
+            && (page.can_sleep() || (manual && page.can_reload() && !page.activity.typed))
             && page.view.browser().is_some_and(|b| b.is_loading() == 0)
         {
-            page.activity.allowed = false;
             if let Some(host) = page.view.browser().and_then(|b| b.host()) {
                 self.resources.pending.insert(id, reason);
                 if !self.probe_position(id, &host) {
                     host.close_browser(0);
                 }
             } else {
-                self.error = "Page unavailable. Sleep cancelled.".into();
+                self.say("This page is busy and cannot sleep now.");
             }
         }
     }
@@ -268,11 +255,14 @@ impl Shell {
         if EXIT.get() || self.destroyed || self.shutdown_request.is_some() {
             return;
         }
-        let _ = self.resource_summary();
+        // Figures on screen follow the measurements.
+        if self.shows_usage() {
+            self.paint();
+        }
         let r = &self.resources;
         if !r.pending.is_empty()
             || !self.retiring.is_empty()
-            || !self.live.values().any(|p| p.activity.allowed)
+            || !self.session.tabs.iter().any(|t| t.auto_sleep)
         {
             return;
         }
@@ -298,9 +288,8 @@ impl Shell {
                     active: tab.id == self.session.active,
                     loading: p.loading,
                     protected: tab.protected
-                        || tab.pinned
                         || self.sources.values().any(|&source| source == tab.id),
-                    consented: p.activity.allowed && p.can_sleep(),
+                    consented: tab.auto_sleep && p.can_sleep() && !event_pending(tab.id),
                     media: p.activity.capture,
                     idle: p.activity.hidden.elapsed(),
                     resident: p.activity.created.elapsed(),
@@ -311,9 +300,9 @@ impl Shell {
             self.begin_sleep(
                 id,
                 match reason {
-                    Reason::Budget => "memory budget",
-                    Reason::Count => "live tab limit",
-                    Reason::Idle => "idle timeout",
+                    Reason::Budget => "Coeur used more memory than the limit.",
+                    Reason::Count => "More tabs were loaded than the limit.",
+                    Reason::Idle => "It was unused for longer than the limit.",
                 },
             );
             self.paint();
@@ -322,12 +311,18 @@ impl Shell {
 }
 
 impl Live {
-    pub(super) fn can_sleep(&self) -> bool {
+    /// Nothing running or typed would be lost by a reload.
+    pub(super) fn can_reload(&self) -> bool {
         !self.loading
             && !self.activity.capture
-            && !self.activity.interacted
-            && self.notice.is_empty()
+            && self.failure.is_none()
             && self.request.is_none()
             && !self.submitted()
+    }
+
+    /// Automatic sleep also spares pages that were clicked, as a click can
+    /// change what a page shows.
+    pub(super) fn can_sleep(&self) -> bool {
+        self.can_reload() && !self.activity.interacted
     }
 }

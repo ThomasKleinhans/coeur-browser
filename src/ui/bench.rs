@@ -77,7 +77,7 @@ fn advance(shell: &mut Shell, count: usize, phase: Phase) -> Option<Phase> {
         || shell
             .live
             .values()
-            .any(|page| page.activity.interacted || !page.notice.is_empty())
+            .any(|page| page.activity.interacted || page.failure.is_some())
     {
         return None;
     }
@@ -112,8 +112,8 @@ fn advance(shell: &mut Shell, count: usize, phase: Phase) -> Option<Phase> {
                 idle: Duration::ZERO,
                 cooldown: Duration::from_secs(1),
             };
-            for (&id, page) in &mut shell.live {
-                page.activity.allowed = id != active && !(mixed && kept(id));
+            for tab in &mut shell.session.tabs {
+                tab.auto_sleep = tab.id != active && !(mixed && kept(tab.id));
             }
             Some(Phase::Drain)
         }
@@ -182,9 +182,8 @@ fn advance(shell: &mut Shell, count: usize, phase: Phase) -> Option<Phase> {
 }
 
 fn rediscard(shell: &mut Shell, count: usize, ms: u128) -> Option<Phase> {
-    shell.apply(Command::AllowSleep);
-    shell.apply(Command::AllowSleep);
-    if !shell.live.get(&1)?.activity.allowed {
+    // The answer given for this tab outlives its page.
+    if !shell.session.tabs.first()?.auto_sleep {
         return None;
     }
     shell.apply(Command::Select(count as Id));

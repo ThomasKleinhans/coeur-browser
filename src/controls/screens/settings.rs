@@ -1,0 +1,577 @@
+//! Settings: a list of sections and the rows of the selected one.
+use super::*;
+use crate::core::{Choice, Engine, valid_search};
+use crate::policy::Limits;
+
+const NAV: i32 = 180;
+const GAP: i32 = 56;
+
+enum Control {
+    None,
+    Button(&'static str, Kind, Command),
+    Switch(bool, Command),
+    Select(String, Command),
+}
+
+struct Rows<'a, 'b> {
+    scene: &'a mut Scene<'b>,
+    x: i32,
+    y: i32,
+    w: i32,
+}
+
+impl Rows<'_, '_> {
+    fn title(&mut self, text: &str) {
+        let look = self.scene.look;
+        self.scene.text(
+            area(self.x, self.y, self.w, 22),
+            text,
+            Font::Heading,
+            look.ink,
+        );
+        self.y += 32;
+    }
+
+    fn note(&mut self, text: &str) {
+        let muted = self.scene.look.muted;
+        self.y += self
+            .scene
+            .paragraph((self.x, self.y, self.w), 20, text, Font::Small, muted);
+    }
+
+    fn row(&mut self, title: &str, detail: &str, control: Control) {
+        let look = self.scene.look;
+        let used = match &control {
+            Control::None => 0,
+            Control::Button(label, kind, _) => self.scene.button_width(label, *kind) + 20,
+            Control::Switch(..) => 38 + 20,
+            Control::Select(value, _) => self.scene.width(Font::Body, value) + 44 + 20,
+        };
+        let width = self.w - used;
+        let lines = self.scene.wrap(Font::Small, detail, width).len() as i32;
+        let text = 20 + if lines > 0 { 2 + lines * 18 } else { 0 };
+        let height = (text + 20).max(60);
+        self.scene.rule(self.x, self.y, self.w);
+        let top = self.y + (height - text) / 2;
+        self.scene
+            .text(area(self.x, top, width, 20), title, Font::Body, look.ink);
+        self.scene.paragraph(
+            (self.x, top + 22, width),
+            18,
+            detail,
+            Font::Small,
+            look.muted,
+        );
+        let right = self.x + self.w;
+        match control {
+            Control::None => {}
+            Control::Button(label, kind, command) => {
+                let place = (right - used + 20, self.y + (height - 34) / 2, 34);
+                self.scene.button(place, label, kind, None, command);
+                if let Some(Item::Press(_, press)) = self.scene.items.last_mut() {
+                    press.name = format!("{label}, {title}");
+                }
+            }
+            Control::Switch(on, command) => {
+                self.scene
+                    .switch(right - 38, self.y + (height - 22) / 2, on, title, command);
+            }
+            Control::Select(value, command) => {
+                self.scene
+                    .select(right, self.y + (height - 32) / 2, title, &value, command);
+            }
+        }
+        self.y += height;
+    }
+
+    fn space(&mut self) {
+        self.y += 34;
+    }
+}
+
+/// Text of a limit, where zero turns it off.
+pub(in super::super) fn limit_name(choice: Choice, value: u32) -> String {
+    match (choice, value) {
+        (Choice::Idle, 0) => "Never".to_owned(),
+        (_, 0) => "No limit".to_owned(),
+        (Choice::Idle, 60) => "1 hour".to_owned(),
+        (Choice::Idle, minutes) => format!("{minutes} minutes"),
+        (Choice::Memory, size) => format!("{size} GB"),
+        (_, count) => format!("{count} tabs"),
+    }
+}
+
+/// Entries of the list opened by a setting, and the current one.
+pub(in super::super) fn choices(session: &Session, choice: Choice) -> (Vec<String>, usize) {
+    let limits = &session.limits;
+    let list = |values: &[u32], current: u32| {
+        (
+            values.iter().map(|v| limit_name(choice, *v)).collect(),
+            values
+                .iter()
+                .position(|v| *v == current)
+                .unwrap_or(usize::MAX),
+        )
+    };
+    match choice {
+        Choice::Search => (
+            Engine::NAMES.map(str::to_owned).to_vec(),
+            session.engine.index(),
+        ),
+        Choice::Idle => list(&Limits::IDLE, limits.idle_minutes),
+        Choice::Memory => list(&Limits::MEMORY, limits.memory_gb),
+        Choice::Loaded => list(&Limits::LOADED, limits.loaded),
+        Choice::Permission(permission) => {
+            let answer = crate::core::origin(&session.active().url)
+                .and_then(|origin| session.permission(&origin, permission));
+            (
+                [None, Some(true), Some(false)]
+                    .map(|a| super::panels::answer_name(a).to_owned())
+                    .to_vec(),
+                match answer {
+                    None => 0,
+                    Some(true) => 1,
+                    Some(false) => 2,
+                },
+            )
+        }
+    }
+}
+
+pub(in super::super) fn settings(
+    status: &Status,
+    section: Section,
+    w: i32,
+    look: Look,
+    measure: Measure,
+) -> Sheet {
+    let mut scene = Scene::new(look, measure);
+    let content = 620.min(w - 80 - NAV - GAP);
+    let left = (w - NAV - GAP - content) / 2;
+    scene.text(
+        area(left + 10, 48, NAV - 10, 30),
+        "Settings",
+        Font::Title,
+        look.ink,
+    );
+    let mut y = 94;
+    for entry in Section::ALL {
+        let selected = entry == section;
+        let line = Line {
+            title: entry.name().to_owned(),
+            font: if selected { Font::Strong } else { Font::Body },
+            hot: selected,
+            ..Line::default()
+        };
+        scene.line(
+            area(left, y, NAV, 34),
+            line,
+            Command::OpenPage(Page::Settings(entry)),
+        );
+        y += 36;
+    }
+    let mut rows = Rows {
+        scene: &mut scene,
+        x: left + NAV + GAP,
+        y: 53,
+        w: content,
+    };
+    match section {
+        Section::General => general(&mut rows, status),
+        Section::Appearance => appearance(&mut rows, status),
+        Section::Privacy => privacy(&mut rows, status),
+        Section::Memory => memory(&mut rows, status),
+        Section::Shortcuts => shortcuts(&mut rows),
+    }
+    let bottom = rows.y.max(y);
+    Sheet {
+        w,
+        h: bottom + 48,
+        items: scene.items,
+    }
+}
+
+fn general(rows: &mut Rows, status: &Status) {
+    let engine = &status.session.engine;
+    rows.title("Search");
+    rows.row(
+        "Search engine",
+        "Receives what you type in the address bar when it is not an address.",
+        Control::Select(
+            Engine::NAMES[engine.index()].to_owned(),
+            Command::Choose(Choice::Search),
+        ),
+    );
+    if let Engine::Custom(template) = engine {
+        let look = rows.scene.look;
+        rows.scene.entry(
+            area(rows.x, rows.y, rows.w, 38),
+            None,
+            Entry {
+                field: Field::SearchUrl,
+                hint: "Custom search address",
+                text: template.clone(),
+                select: false,
+                fill: look.field,
+                large: false,
+            },
+        );
+        rows.y += 44;
+        let (text, color) = if valid_search(template) {
+            (
+                "Use an HTTPS address. {query} is replaced by your search.",
+                look.muted,
+            )
+        } else {
+            (
+                "Not usable yet. Enter an HTTPS address with {query} after the question mark, such as https://search.example/?q={query}",
+                look.bad,
+            )
+        };
+        rows.y += rows
+            .scene
+            .paragraph((rows.x, rows.y, rows.w), 18, text, Font::Small, color);
+        rows.y += 14;
+    }
+    rows.space();
+    rows.title("Downloads");
+    rows.row(
+        "Save location",
+        "Windows asks for a name and a folder before each file. Coeur never opens a file itself.",
+        Control::None,
+    );
+    rows.space();
+    rows.title("About");
+    rows.row(
+        concat!("Coeur Browser ", env!("CARGO_PKG_VERSION")),
+        "Chromium 158. Free software under GPL 3.0.",
+        Control::Button("Licences", Kind::Plain, Command::OpenLicences),
+    );
+    rows.row(
+        "Updates",
+        "Coeur does not update itself yet. New versions are published on GitHub.",
+        Control::Button(
+            "See releases",
+            Kind::Plain,
+            Command::OpenSaved(concat!(env!("CARGO_PKG_REPOSITORY"), "/releases").to_owned()),
+        ),
+    );
+}
+
+fn appearance(rows: &mut Rows, status: &Status) {
+    let session = status.session;
+    let look = rows.scene.look;
+    rows.title("Theme");
+    rows.y += 4;
+    let width = (rows.w - 16) / 2;
+    for (index, (theme, name)) in [(Theme::Dark, "Dark"), (Theme::Light, "Light")]
+        .into_iter()
+        .enumerate()
+    {
+        let x = rows.x + index as i32 * (width + 16);
+        let selected = theme == session.theme;
+        let (ground, _) = swatch(theme, session.tint());
+        let (first, second, page) = match theme {
+            Theme::Dark => (0x33ffffff, 0x17ffffff, 0xff1c1b21),
+            Theme::Light => (0xffffffff, 0x80ffffff, 0xffffffff),
+        };
+        let (w, h) = (width as f32, 150.0);
+        // The image extends four pixels around the card for the selection.
+        let mut blocks: Vec<art::Block> = if selected {
+            vec![
+                ((0.0, 0.0), (w + 8.0, h + 8.0), 16.0, look.dot),
+                ((2.0, 2.0), (w + 4.0, h + 4.0), 14.0, look.ground),
+            ]
+        } else {
+            vec![((3.0, 3.0), (w + 2.0, h + 2.0), 13.0, look.line)]
+        };
+        blocks.push(((4.0, 4.0), (w, h), 12.0, ground));
+        for (line, color) in [first, second, second].into_iter().enumerate() {
+            blocks.push(((16.0, 28.0 + line as f32 * 19.0), (56.0, 12.0), 4.0, color));
+        }
+        blocks.push(((82.0, 14.0), (w - 88.0, h - 20.0), 6.0, page));
+        rows.scene
+            .art(area(x - 4, rows.y - 4, width + 8, 158), Art::Blocks(blocks));
+        rows.scene.text(
+            area(x, rows.y + 160, width, 20),
+            name,
+            Font::Medium,
+            look.ink,
+        );
+        let state = if selected { ", selected" } else { "" };
+        rows.scene.press(
+            area(x, rows.y, width, 180),
+            12.0,
+            format!("{name} theme{state}"),
+            Command::SetTheme(theme),
+        );
+    }
+    rows.y += 194;
+    rows.note("Changes Coeur only. Sites keep their own colours.");
+    rows.space();
+    rows.title("Sidebar");
+    rows.row(
+        "Show the sidebar",
+        "Ctrl+Shift+B hides it or brings it back.",
+        Control::Switch(!session.compact, Command::ToggleSidebar),
+    );
+    rows.space();
+    rows.title("Workspaces");
+    for workspace in &session.workspaces {
+        let count = session
+            .tabs
+            .iter()
+            .filter(|t| t.workspace == workspace.id)
+            .count();
+        let y = rows.y;
+        rows.scene.rule(rows.x, y, rows.w);
+        let (_, dot) = swatch(session.theme, workspace.tint());
+        rows.scene
+            .art(area(rows.x, y + 20, 12, 12), Art::Discs(vec![(6.0, dot)]));
+        let button = rows.scene.button_width("Edit", Kind::Quiet);
+        let room = rows.w - 24 - button - 100;
+        let name = rows
+            .scene
+            .width(Font::Body, &workspace.name)
+            .clamp(1, room.max(1));
+        rows.scene.text(
+            area(rows.x + 24, y, name, 52),
+            workspace.name.as_str(),
+            Font::Body,
+            look.ink,
+        );
+        let text = if count == 1 {
+            "1 tab".to_owned()
+        } else {
+            format!("{count} tabs")
+        };
+        rows.scene.text(
+            area(rows.x + 24 + name + 12, y, 80, 52),
+            text,
+            Font::Small,
+            look.muted,
+        );
+        rows.scene.button(
+            (rows.x + rows.w - button, y + 9, 34),
+            "Edit",
+            Kind::Quiet,
+            None,
+            Command::Show(Popup::EditSpace(workspace.id)),
+        );
+        if let Some(Item::Press(_, press)) = rows.scene.items.last_mut() {
+            press.name = format!("Edit {}", workspace.name);
+        }
+        rows.y += 52;
+    }
+}
+
+fn privacy(rows: &mut Rows, status: &Status) {
+    let session = status.session;
+    rows.title("Ads and trackers");
+    rows.row(
+        "Block ads and trackers",
+        "Uses EasyList and EasyPrivacy, included with each version.",
+        Control::Switch(!session.blocking_off, Command::ToggleBlocking),
+    );
+    for origin in &session.ads_allowed {
+        rows.row(
+            &origin_name(origin),
+            "Ads allowed on this site",
+            Control::Button(
+                "Block again",
+                Kind::Quiet,
+                Command::BlockAdsAgain(origin.clone()),
+            ),
+        );
+    }
+    rows.space();
+    rows.title("Site permissions");
+    let sites = session.answered_sites();
+    if sites.is_empty() {
+        rows.note("Sites you allow or block appear here. Each site asks the first time.");
+    }
+    for (origin, answers) in sites {
+        rows.row(
+            &origin_name(origin),
+            &answers,
+            Control::Button(
+                "Remove",
+                Kind::Quiet,
+                Command::ForgetSite(origin.to_owned()),
+            ),
+        );
+    }
+    rows.space();
+    rows.title("Your data on this PC");
+    rows.row(
+        "Browsing data",
+        "History, cookies, permissions and cache. You choose what goes.",
+        Control::Button("Erase…", Kind::Plain, Command::Show(Popup::Erase)),
+    );
+}
+
+fn memory(rows: &mut Rows, status: &Status) {
+    let look = rows.scene.look;
+    rows.title("Right now");
+    let usage = |text: fn(Usage) -> String| status.usage.map_or_else(|| "–".to_owned(), text);
+    let figures = [
+        ("Memory", usage(Usage::memory)),
+        ("Processor, one core", usage(|u| format!("{:.0}%", u.cpu))),
+        ("Tabs loaded", status.loaded.to_string()),
+        ("Tabs asleep", status.asleep.to_string()),
+    ];
+    let columns = if rows.w >= 520 { 4 } else { 2 };
+    let width = (rows.w - (columns - 1) * 16) / columns;
+    for (index, (name, value)) in figures.into_iter().enumerate() {
+        let index = index as i32;
+        let x = rows.x + index % columns * (width + 16);
+        let y = rows.y + index / columns * 62;
+        rows.scene
+            .text(area(x, y, width, 18), name, Font::Small, look.muted);
+        rows.scene
+            .text(area(x, y + 20, width, 30), value, Font::Figure, look.ink);
+    }
+    rows.y += 4 / columns * 62;
+    if let Some(last) = status.last_sleep {
+        rows.note(last);
+    }
+    rows.space();
+    rows.title("Automatic sleep");
+    rows.y -= 6;
+    rows.note(
+        "Only tabs marked “Can sleep by itself” are concerned. Right-click a tab to mark it. A tab wakes at the same place in the page.",
+    );
+    rows.y += 10;
+    let limits = &status.session.limits;
+    for (choice, name, value) in [
+        (
+            Choice::Idle,
+            "When a tab is unused for",
+            limits.idle_minutes,
+        ),
+        (
+            Choice::Memory,
+            "When Coeur uses more than",
+            limits.memory_gb,
+        ),
+        (
+            Choice::Loaded,
+            "When more tabs are loaded than",
+            limits.loaded,
+        ),
+    ] {
+        rows.row(
+            name,
+            "",
+            Control::Select(limit_name(choice, value), Command::Choose(choice)),
+        );
+    }
+}
+
+fn shortcuts(rows: &mut Rows) {
+    const GROUPS: [(&str, &[(&str, &str)]); 3] = [
+        (
+            "Tabs",
+            &[
+                ("New tab", "Ctrl+T"),
+                ("New private tab", "Ctrl+Shift+N"),
+                ("Close tab", "Ctrl+W"),
+                ("Reopen closed tab", "Ctrl+Shift+T"),
+                ("Next or previous tab", "Ctrl+Tab, Ctrl+Shift+Tab"),
+                ("Move tab up or down", "Ctrl+Shift+Page up, Page down"),
+                (
+                    "Next or previous workspace",
+                    "Ctrl+Shift+Right, Ctrl+Shift+Left",
+                ),
+            ],
+        ),
+        (
+            "Page",
+            &[
+                ("Edit the address", "Ctrl+L"),
+                ("Back or forward", "Alt+Left, Alt+Right"),
+                ("Reload", "Ctrl+R or F5"),
+                ("Find in page", "Ctrl+F"),
+                ("Zoom", "Ctrl+Plus, Ctrl+Minus, Ctrl+0"),
+                ("Add to favourites", "Ctrl+D"),
+                ("Print", "Ctrl+P"),
+            ],
+        ),
+        (
+            "Coeur",
+            &[
+                ("Search and commands", "Ctrl+K"),
+                ("Favourites", "Ctrl+Shift+O"),
+                ("History", "Ctrl+H"),
+                ("Downloads", "Ctrl+J"),
+                ("Show or hide the sidebar", "Ctrl+Shift+B"),
+                ("Settings", "Ctrl+,"),
+            ],
+        ),
+    ];
+    let look = rows.scene.look;
+    for (index, (title, entries)) in GROUPS.into_iter().enumerate() {
+        if index > 0 {
+            rows.space();
+        }
+        rows.title(title);
+        for (name, keys) in entries {
+            rows.scene.rule(rows.x, rows.y, rows.w);
+            let first = rows.w / 2;
+            rows.scene
+                .text(area(rows.x, rows.y, first, 38), *name, Font::Body, look.ink);
+            rows.scene.text(
+                area(rows.x + first, rows.y, rows.w - first, 38),
+                *keys,
+                Font::Body,
+                look.muted,
+            );
+            rows.y += 38;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::samples::{Sample, looks};
+    use super::*;
+    use crate::controls::scene::check::{assert_fits, measure, texts};
+
+    #[test]
+    fn every_section_fits_at_every_width() {
+        let mut sample = Sample::new();
+        for index in 0..3 {
+            sample.session.engine = Engine::from_index(index);
+            for look in looks() {
+                for w in [600, 900, 1600] {
+                    for section in Section::ALL {
+                        let status = sample.status();
+                        let sheet = settings(&status, section, w, look.page(), &measure);
+                        assert_fits(&sheet.items, sheet.w, sheet.h);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn privacy_lists_the_choices_made_for_sites() {
+        let sample = Sample::new();
+        let look = looks()[0].page();
+        let sheet = settings(&sample.status(), Section::Privacy, 1000, look, &measure);
+        let shown = texts(&sheet.items);
+        for text in ["news.example", "meet.example", "Camera allowed"] {
+            assert!(shown.contains(&text.to_owned()), "{text}");
+        }
+    }
+
+    #[test]
+    fn lists_name_each_limit_and_mark_the_current_one() {
+        let sample = Sample::new();
+        assert_eq!(choices(&sample.session, Choice::Idle).1, 1);
+        assert_eq!(choices(&sample.session, Choice::Idle).0[3], "Never");
+        assert_eq!(choices(&sample.session, Choice::Memory).0[1], "2 GB");
+        assert_eq!(choices(&sample.session, Choice::Loaded).0[3], "No limit");
+        assert_eq!(choices(&sample.session, Choice::Search).1, 0);
+    }
+}

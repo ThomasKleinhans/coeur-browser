@@ -22,6 +22,24 @@ pub enum Answer {
 }
 
 impl Permission {
+    pub const ALL: [Self; 5] = [
+        Self::Camera,
+        Self::Microphone,
+        Self::Location,
+        Self::Notifications,
+        Self::Clipboard,
+    ];
+
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::Camera => "Camera",
+            Self::Microphone => "Microphone",
+            Self::Location => "Location",
+            Self::Notifications => "Notifications",
+            Self::Clipboard => "Clipboard",
+        }
+    }
+
     pub fn name(self) -> &'static str {
         match self {
             Self::Camera => "camera",
@@ -96,27 +114,56 @@ impl Session {
         self.permissions.truncate(MAX_RULES);
     }
 
-    pub fn site_summary(&self, url: &str) -> String {
-        let Some(origin) = origin(url) else {
-            return "No permissions for this page".to_owned();
-        };
-        let list = |allow| {
-            let names: Vec<_> = self
+    /// None restores the question.
+    pub fn set_permission(&mut self, origin: &str, permission: Permission, allow: Option<bool>) {
+        match allow {
+            Some(allow) => self.remember(origin, &[permission], allow),
+            None => self
                 .permissions
-                .iter()
-                .filter(|r| r.origin == origin && r.allow == allow)
-                .map(|r| r.permission.name())
-                .collect();
-            names.join(", ")
-        };
-        match (list(true), list(false)) {
-            (a, b) if a.is_empty() && b.is_empty() => {
-                "This site asks before using your devices or location".to_owned()
-            }
-            (a, b) if b.is_empty() => format!("Allowed for this site: {a}"),
-            (a, b) if a.is_empty() => format!("Blocked for this site: {b}"),
-            (a, b) => format!("Allowed for this site: {a} · Blocked: {b}"),
+                .retain(|r| r.origin != origin || r.permission != permission),
         }
+    }
+
+    pub fn permission(&self, origin: &str, permission: Permission) -> Option<bool> {
+        self.stored_answer(origin, &[permission])
+    }
+
+    /// Each site with an answer and what was answered, most recent first.
+    pub fn answered_sites(&self) -> Vec<(&str, String)> {
+        let mut sites: Vec<&str> = Vec::new();
+        for rule in &self.permissions {
+            if !sites.contains(&rule.origin.as_str()) {
+                sites.push(&rule.origin);
+            }
+        }
+        let summary = |origin: &str| {
+            let list = |allow| {
+                let names: Vec<_> = Permission::ALL
+                    .into_iter()
+                    .filter(|p| self.permission(origin, *p) == Some(allow))
+                    .map(Permission::name)
+                    .collect();
+                match names.as_slice() {
+                    [] => String::new(),
+                    [one] => (*one).to_owned(),
+                    [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+                }
+            };
+            let text = match (list(true), list(false)) {
+                (allowed, blocked) if blocked.is_empty() => format!("{allowed} allowed"),
+                (allowed, blocked) if allowed.is_empty() => format!("{blocked} blocked"),
+                (allowed, blocked) => format!("{allowed} allowed, {blocked} blocked"),
+            };
+            let mut letters = text.chars();
+            letters
+                .next()
+                .map(|first| first.to_uppercase().chain(letters).collect())
+                .unwrap_or_default()
+        };
+        sites
+            .into_iter()
+            .map(|site| (site, summary(site)))
+            .collect()
     }
 
     /// Forgets where the user went. Open tabs, favourites, workspaces and
@@ -179,8 +226,23 @@ mod tests {
             session.stored_answer(&site, &[Camera, Microphone]),
             Some(false)
         );
+        assert_eq!(
+            session.answered_sites(),
+            [(
+                site.as_str(),
+                "Camera allowed, microphone blocked".to_owned()
+            )]
+        );
         session.remember(&site, &[Camera], false);
         assert_eq!(session.permissions.len(), 2);
+        assert_eq!(
+            session.answered_sites()[0].1,
+            "Camera and microphone blocked"
+        );
+        session.set_permission(&site, Location, Some(true));
+        assert_eq!(session.permission(&site, Location), Some(true));
+        session.set_permission(&site, Location, None);
+        assert_eq!(session.permission(&site, Location), None);
         assert!(session.valid());
         session.permissions[0].origin = "https://example.com/path".into();
         assert!(!session.valid());
@@ -213,7 +275,7 @@ mod tests {
     #[test]
     fn erasing_history_keeps_tabs_and_favourites() {
         let mut session = Session::fresh("https://example.com/");
-        session.toggle_favorite();
+        session.toggle_favorite(session.active);
         session.record_visit(session.active);
         let closed = session.new_tab("https://example.org/".into());
         session.close(closed);
