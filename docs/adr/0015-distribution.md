@@ -32,7 +32,7 @@ Same method as the [defensive review](0012-defensive-review.md), on the changes 
 ## Remaining risks, most important first
 
 1. **The engine misses three weeks of security fixes.** CEF 158.0.7 holds Chromium 158.0.8127.108. Chrome is at 159.0.8154.113, and its updates of 8, 15 and 17 December fixed hundreds of defects, several of them critical. CEF has no build of Chrome 159. Its newest build of the older branch, 156.0.35, has only part of these fixes, and an older engine may not read existing data. The next step is CEF 160 as soon as it is stable. Until then, visit only sites you trust and sign in to nothing important.
-2. **No automatic update.** Someone has to follow the [procedure](../security-updates.md) and hand over each new version.
+2. **No automatic update.** Someone has to follow the [procedure](../security-updates.md) and hand over each new version. *Since v0.1.1, installed copies [update themselves](0016-automatic-updates.md).*
 3. **Not signed.** Windows warns at first launch, and nobody can verify who made the program except with the checksum.
 4. **No Safe Browsing and no update of revoked certificates**, as in 0012.
 5. **Two old defects without a known cause.** A reload that got no answer and a crashed page that stayed closed. They were not seen again. A second attempt after three seconds is only a safeguard.

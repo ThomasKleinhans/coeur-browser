@@ -67,6 +67,25 @@ try {
     Remove-Item "$target.old"
     Assert ((Get-FileHash "$data\tabs.dat").Hash -eq $tabs) 'the update keeps the data'
 
+    # What the browser does when it quits with a new version downloaded.
+    $stage = "$target.update"
+    $plan = Get-Content -Raw "$(Split-Path $zip)/coeur-browser-update.json" | ConvertFrom-Json
+    Assert ($plan.sha256 -eq $expected -and $plan.size -eq (Get-Item -LiteralPath $zip).Length) 'the update file describes the zip'
+    New-Item -ItemType Directory $stage | Out-Null
+    Copy-Item -LiteralPath $zip, "$(Split-Path $zip)/coeur-browser-update.json" $stage
+    Rename-Item "$stage\coeur-browser-update.json" 'update.json'
+    $before = (Get-Item -LiteralPath $target).CreationTimeUtc
+    $watch = [Diagnostics.Stopwatch]::StartNew()
+    Assert (Setup $target @('-Update', '-Destination', $target)) "update by the installed setup, in $([int]$watch.Elapsed.TotalSeconds) s"
+    Assert ((Get-Item -LiteralPath $target).CreationTimeUtc -gt $before -and (Test-Path "$target\coeur_browser.exe")) 'the program was replaced'
+    Assert (!(Test-Path $stage) -and !(Test-Path "$target.old") -and !(Test-Path "$target.new")) 'nothing is left beside it'
+    Assert ((Get-FileHash "$data\tabs.dat").Hash -eq $tabs) 'this update keeps the data too'
+    New-Item -ItemType Directory $stage | Out-Null
+    [IO.File]::WriteAllText("$stage\update.json", "{`"version`":`"9.9.9`",`"sha256`":`"$expected`",`"size`":1}")
+    [IO.File]::WriteAllText("$stage\coeur-browser-9.9.9-windows-x64.zip", 'x')
+    Assert (!(Setup $target @('-Update', '-Destination', $target))) 'a damaged update is refused'
+    Assert ((Test-Path "$stage\failed.txt") -and (Test-Path "$target\coeur_browser.exe")) 'and noted, with the program in place'
+
     Add-Content "$download\resources.pak" 'x'
     Assert (!(Setup $download @())) 'a damaged download is refused'
     Assert (Test-Path "$target\coeur_browser.exe") 'and the installed version stays'
@@ -77,7 +96,7 @@ try {
     $start.UseShellExecute = $false
     $uninstall = [Diagnostics.Process]::Start($start)
     Assert ($uninstall.WaitForExit(60000) -and $uninstall.ExitCode -eq 0) 'uninstall'
-    Assert (!(Test-Path $target) -and !(Test-Path $link) -and !(Test-Path $key)) 'the program, shortcut and entry are gone'
+    Assert (!(Test-Path $target) -and !(Test-Path $stage) -and !(Test-Path $link) -and !(Test-Path $key)) 'the program, shortcut and entry are gone'
     Assert ((Get-FileHash "$data\tabs.dat").Hash -eq $tabs) 'uninstalling keeps the data'
 } finally {
     foreach ($name in $saved.Keys) { Set-Item "env:$name" $saved[$name] }

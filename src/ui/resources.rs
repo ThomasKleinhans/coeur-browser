@@ -90,6 +90,7 @@ wrap_task! {
             SHELL.with_borrow_mut(|state| {
                 if let Some(shell) = state && !EXIT.get() && !shell.destroyed {
                     shell.resource_tick();
+                    shell.update_tick();
                     schedule();
                 }
             });

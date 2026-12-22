@@ -16,6 +16,7 @@ mod scenes;
 mod sleep_check;
 #[cfg(feature = "tab-smoke")]
 mod smoke;
+mod updates;
 mod views;
 mod wake;
 #[cfg(feature = "tab-smoke")]
@@ -34,6 +35,7 @@ use std::{
     cell::{Cell, RefCell},
     collections::{HashMap, HashSet},
 };
+pub use updates::{install_update, update_news};
 
 // Only the CEF UI thread touches Views. Delegates keep IDs, never the shell.
 // Post commands and callbacks so CEF can finish dispatching before we change
@@ -277,6 +279,7 @@ struct Shell {
     /// The page takes the keyboard after the next paint.
     to_page: Cell<bool>,
     asked_to_sleep: Option<Id>,
+    updates: updates::Updates,
 }
 
 impl Shell {
@@ -507,7 +510,12 @@ impl Shell {
                 // user command abandons that pending window-close request.
                 if self.shutdown_request.is_some() {
                     self.shutdown_request = None;
+                    self.updates.restart = false;
                     self.show();
+                }
+                // The same after the question about downloads.
+                if self.open.popup == Some(Popup::Quit) && cmd != Command::DiscardDownloads {
+                    self.updates.restart = false;
                 }
                 self.apply(cmd);
             }
@@ -622,6 +630,7 @@ impl Shell {
             return;
         }
         EXIT.set(true);
+        self.updates.leave(!self.session.updates_off);
         self.window.close();
     }
 
@@ -827,6 +836,7 @@ pub fn open(session: Session, start: &str) -> bool {
         moving: None,
         to_page: Cell::default(),
         asked_to_sleep: None,
+        updates: updates::Updates::new(),
     };
     shell.window.show();
     resources::schedule();

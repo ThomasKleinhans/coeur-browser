@@ -40,6 +40,10 @@ if ($LASTEXITCODE) { throw 'Packaging failed.' }
 $hash = (Get-FileHash $zip).Hash.ToLowerInvariant()
 [IO.File]::WriteAllText("$zip.sha256", "$hash  $name.zip`n")
 
+# Installed copies read this file to find a new version.
+$size = (Get-Item -LiteralPath $zip).Length
+[IO.File]::WriteAllText("$package/coeur-browser-update.json", "{`"version`":`"$version`",`"sha256`":`"$hash`",`"size`":$size}`n")
+
 $notes = @"
 $($section.Groups[1].Value.Trim())
 

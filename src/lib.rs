@@ -6,6 +6,7 @@ mod monitor;
 mod policy;
 mod storage;
 mod ui;
+mod update;
 
 use cef::{CefString, LogSeverity, MainArgs, Settings, sys};
 use std::{env, ffi::c_void, path::PathBuf};
@@ -90,8 +91,10 @@ fn run(args: MainArgs, sandbox: *mut u8) -> i32 {
     // Load only after CEF has established exclusive profile ownership. A
     // malformed snapshot must never be overwritten by a fallback session.
     let outcome = run_session(&profile, &url);
+    engine::updates::stop();
     cef::shutdown();
     storage::erase_pending(&profile);
+    ui::install_update();
     if let Err(failure) = outcome {
         if env::var_os(SCREEN).is_none() {
             storage::report_failure(matches!(failure, Failure::Window));

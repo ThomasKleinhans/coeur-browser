@@ -2,9 +2,13 @@
 # Installs Coeur Browser for the current Windows user, or removes it. Needs no
 # administrator rights. Running it again with a newer version updates the
 # program. Browsing data is kept unless -RemoveData is given with -Uninstall.
+# Coeur itself runs it with -Update when it quits, to install the version it has
+# downloaded beside the program. -Restart then opens the browser again.
 param(
     [switch]$Uninstall,
     [switch]$RemoveData,
+    [switch]$Update,
+    [switch]$Restart,
     [switch]$Quiet,
     [string]$Destination
 )
@@ -30,11 +34,20 @@ function Read-FileList([string]$Folder) {
     }
 }
 
-function Assert-Closed([string]$Folder) {
+function Test-Open([string]$Folder) {
     $start = $Folder.TrimEnd('\') + '\'
-    $open = Get-Process -Name coeur_browser -ErrorAction SilentlyContinue |
-        Where-Object { $_.Path -and $_.Path.StartsWith($start, [StringComparison]::OrdinalIgnoreCase) }
-    if ($open) { throw "Close $name first, then try again." }
+    [bool](Get-Process -Name coeur_browser -ErrorAction SilentlyContinue |
+        Where-Object { $_.Path -and $_.Path.StartsWith($start, [StringComparison]::OrdinalIgnoreCase) })
+}
+
+function Assert-Closed([string]$Folder) {
+    if (Test-Open $Folder) { throw "Close $name first, then try again." }
+}
+
+# Downloads of the browser. A link would lead to files of somebody else.
+function Remove-Stage {
+    $item = Get-Item -LiteralPath $stage -Force -ErrorAction SilentlyContinue
+    if ($item -and !$item.LinkType) { Remove-Item -LiteralPath $stage -Recurse -Force }
 }
 
 # Removes the installed files only. Anything else in the folder stays.
@@ -120,10 +133,44 @@ function Install-Program {
     }
 }
 
+# Installs the version that waits in the stage folder. When the browser is open
+# again, or another one of the same program is, the version keeps waiting.
+function Install-Update {
+    $deadline = (Get-Date).AddSeconds(60)
+    while (Test-Open $target) {
+        if ((Get-Date) -gt $deadline) { return }
+        Start-Sleep -Milliseconds 200
+    }
+    $plan = Get-Content -Raw -LiteralPath (Join-Path $stage 'update.json') | ConvertFrom-Json
+    if ($plan.version -notmatch '^\d+\.\d+\.\d+$' -or $plan.sha256 -notmatch '^[0-9a-f]{64}$') { throw 'The update is not readable.' }
+    $package = "coeur-browser-$($plan.version)-windows-x64"
+    try {
+        $zip = Join-Path $stage "$package.zip"
+        # Files can change between the download and this moment.
+        if ((Get-FileHash -LiteralPath $zip).Hash -ne $plan.sha256) { throw "$package.zip is damaged." }
+        $folder = Join-Path $stage 'new'
+        if (Test-Path -LiteralPath $folder) { Remove-Item -LiteralPath $folder -Recurse -Force }
+        New-Item -ItemType Directory $folder | Out-Null
+        & "$env:SystemRoot\System32\tar.exe" -xf $zip -C $folder
+        if ($LASTEXITCODE) { throw "$package.zip cannot be extracted." }
+        # Each version installs itself, because its files can differ.
+        $shell = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
+        $output = & $shell -NoProfile -ExecutionPolicy Bypass -File "$folder\$package\setup.ps1" -Quiet -Destination $target
+        if ($LASTEXITCODE) { throw "$output" }
+    } catch {
+        if (Test-Open $target) { return }
+        # The browser reads this, says so and does not try this version again.
+        [IO.File]::WriteAllText((Join-Path $stage 'failed.txt'), "$($_.Exception.Message)`r`n")
+        throw
+    }
+    Remove-Stage
+}
+
 function Uninstall-Program {
     Assert-Closed $target
     Set-Location $env:SystemRoot
     Remove-Program $target
+    Remove-Stage
     if (Test-Path -LiteralPath $shortcut) { Remove-Item -LiteralPath $shortcut }
     if (Test-Path $key) { Remove-Item $key }
     Write-Host "$name is removed."
@@ -140,14 +187,22 @@ function Uninstall-Program {
 
 $failed = $false
 try {
+    if ($Update -and $Uninstall) { throw '-Update and -Uninstall exclude each other.' }
     if ($RemoveData -and !$Uninstall) { throw '-RemoveData only works with -Uninstall.' }
     $target = if ($Destination) { $Destination } else { Join-Path $env:LOCALAPPDATA "Programs\$name" }
     if (![IO.Path]::IsPathRooted($target)) { throw 'The destination must be a full path.' }
     $target = [IO.Path]::GetFullPath($target).TrimEnd('\')
-    if ($Uninstall) { Uninstall-Program } else { Install-Program }
+    $stage = "$target.update"
+    if ($Uninstall) { Uninstall-Program }
+    elseif ($Update) { Install-Update }
+    else { Install-Program }
 } catch {
     $failed = $true
     Write-Host $_.Exception.Message -ForegroundColor Red
+}
+# Whatever happened, the person who asked for a restart gets a browser.
+if ($Update -and $Restart -and !(Test-Open $target)) {
+    Start-Process -FilePath (Join-Path $target 'coeur_browser.exe') -WorkingDirectory $target
 }
 if (!$Quiet) { Read-Host 'Press Enter to close' | Out-Null }
 if ($failed) { exit 1 }

@@ -31,7 +31,7 @@ use tabs::{RowChrome, Tabs};
 pub(crate) use context::{KEYBOARD, watch as watch_input};
 pub(crate) use design::site;
 pub(crate) use icon::set_window_icon;
-pub(crate) use screens::{Open, Search, Status, Toast, Usage};
+pub(crate) use screens::{Open, Search, Status, Toast, Update, Usage};
 pub(crate) use tabs::{TabItem, TabState};
 
 /// What a button does when pressed. Rows are reused, so it can change.

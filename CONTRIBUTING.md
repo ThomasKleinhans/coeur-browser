@@ -59,6 +59,6 @@ Merging a pull request does not publish a version. The maintainer decides when t
    git push origin v<version>
    ```
 
-3. The [release workflow](.github/workflows/release.yml) runs the checks again and publishes the zip, its SHA-256 checksum and the changelog section on the [releases page](https://github.com/ThomasKleinhans/coeur-browser/releases).
+3. The [release workflow](.github/workflows/release.yml) runs the checks again and publishes the zip, its SHA-256 checksum, `coeur-browser-update.json` and the changelog section on the [releases page](https://github.com/ThomasKleinhans/coeur-browser/releases). Installed copies of Coeur take the latest release within a day of use, so publish only what everybody should get.
 
 If the workflow fails before the release exists, fix the cause on `main`, then delete the tag and push it again. Once a release is published, never move its tag. Publish a new version instead.

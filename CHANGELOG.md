@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.1
+
+**Security warning:** the engine is still Chromium 158.0.8127.108, without the security fixes Chrome published in December 2026, several of them critical. No stable CEF build has all of them yet. Visit only sites you trust and do not use Coeur for banking, email or other sensitive accounts.
+
+- Coeur updates itself when it was installed with `install.cmd`. Once a day it asks GitHub for a new version, downloads it in the background and installs it when you quit. **Restart to update**, in the **⋯** menu, installs it at once and brings your tabs back. **Settings > General** has a switch, a button to check now and the state of the download. A copy that runs without being installed only says that a new version exists.
+- Version 0.1.0 cannot update itself. Install this one by hand a last time: close Coeur, then run `install.cmd` from the new zip.
+
 ## 0.1.0
 
 **Security warning:** the engine, Chromium 158.0.8127.108, is missing the security fixes Chrome published in December 2026, several of them critical. No stable CEF build has all of them yet. Visit only sites you trust and do not use Coeur for banking, email or other sensitive accounts.

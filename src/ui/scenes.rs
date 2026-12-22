@@ -126,11 +126,14 @@ fn scene(index: usize, start: &str) -> Option<(&'static str, Vec<Command>)> {
             "imported",
             vec![Show(Popup::Import), Import(0), OpenPage(Page::Favourites)],
         ),
+        // The state is made up in `show`.
+        28 => ("update-ready", page(Section::General)),
+        29 => ("update-menu", vec![Show(Popup::Menu)]),
         _ => return None,
     })
 }
 
-const COUNT: usize = 28;
+const COUNT: usize = 30;
 
 /// All views, or those listed in COEUR_BROWSER_SCENES.
 fn wanted(index: usize) -> bool {
@@ -168,6 +171,7 @@ fn show(shell: &mut Shell, index: usize) {
     }
     shell.apply(Command::Dismiss);
     shell.open.toast = None;
+    shell.updates.pretend(index % COUNT >= 28);
     for command in commands {
         shell.apply(command);
     }

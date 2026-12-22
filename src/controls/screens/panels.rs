@@ -24,6 +24,16 @@ pub(in super::super) fn menu(status: &Status, look: Look, measure: Measure) -> S
         scene.rule(16, *y + 6, W - 32);
         *y += 13;
     };
+    if let Update::Ready(version) = status.update {
+        row(
+            &mut scene,
+            &mut y,
+            "Restart to update",
+            version.to_string(),
+            Command::RestartToUpdate,
+        );
+        separate(&mut scene, &mut y);
+    }
     known(&mut scene, &mut y, "New tab", Command::New);
     known(&mut scene, &mut y, "New private tab", Command::NewPrivate);
     separate(&mut scene, &mut y);
@@ -462,6 +472,12 @@ mod tests {
             let shown = texts(&sheet.items);
             assert!(shown.contains(&"426 MB, 26 tabs asleep".to_owned()));
             assert!(shown.contains(&"100%".to_owned()));
+            sample.update = Update::Ready(Version::current());
+            let sheet = menu(&sample.status(), look.panel(), &measure);
+            assert_fits(&sheet.items, sheet.w, sheet.h);
+            assert!(texts(&sheet.items).contains(&"Restart to update".to_owned()));
+            sample.update = Update::None;
+            let status = sample.status();
             let sheet = site_panel(&status, look.panel(), &measure);
             assert_fits(&sheet.items, sheet.w, sheet.h);
             assert!(texts(&sheet.items).contains(&"12 requests blocked on this page".to_owned()));

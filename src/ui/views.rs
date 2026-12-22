@@ -61,6 +61,8 @@ impl Shell {
                 .and_then(|p| p.request.as_ref())
                 .map(|r| (r.origin.as_str(), r.wanted.as_slice())),
             failure: page.and_then(|p| p.failure.as_ref()),
+            update: self.updates.shown(),
+            installed: self.updates.installed(),
         }
     }
 
@@ -398,6 +400,12 @@ impl Shell {
                 self.blocking_changed();
             }
             ToggleSleep => self.session.sleep_off = !self.session.sleep_off,
+            ToggleUpdates => self.session.updates_off = !self.session.updates_off,
+            CheckUpdates(download) => self.check_updates(download),
+            RestartToUpdate => {
+                self.updates.restart = true;
+                self.window.close();
+            }
             EraseAll(all) => self.open.erase_all = all,
             Erase if self.open.erase_all => self.erase_data(),
             Erase => self.erase_history(),

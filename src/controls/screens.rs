@@ -6,6 +6,7 @@ use crate::core::{
     Download, Downloads, Failure, FailureKind, Field, Moment, Page, Permission, Popup, Progress,
     Section, Session, TabAct,
 };
+use crate::update::Version;
 
 mod bars;
 mod dialogs;
@@ -94,6 +95,24 @@ pub(crate) struct Status<'a> {
     pub last_sleep: Option<&'a str>,
     pub request: Option<(&'a str, &'a [Permission])>,
     pub failure: Option<&'a Failure>,
+    pub update: Update,
+    /// The setup of this copy can replace it.
+    pub installed: bool,
+}
+
+/// What is known about new versions of Coeur.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) enum Update {
+    /// Nothing newer, as far as is known.
+    #[default]
+    None,
+    Checking,
+    Available(Version),
+    Downloading(Version, u8),
+    Ready(Version),
+    CheckFailed,
+    DownloadFailed(Version),
+    InstallFailed(Version),
 }
 
 impl Status<'_> {
@@ -161,6 +180,8 @@ pub(super) mod samples {
         pub downloads: Downloads,
         pub open: Open,
         pub failure: Option<Failure>,
+        pub update: Update,
+        pub installed: bool,
     }
 
     impl Sample {
@@ -200,6 +221,8 @@ pub(super) mod samples {
                 downloads,
                 open: Open::default(),
                 failure: None,
+                update: Update::None,
+                installed: true,
             }
         }
 
@@ -225,6 +248,8 @@ pub(super) mod samples {
                     &[Permission::Camera, Permission::Microphone],
                 )),
                 failure: self.failure.as_ref(),
+                update: self.update,
+                installed: self.installed,
             }
         }
     }

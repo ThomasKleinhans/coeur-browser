@@ -1,6 +1,6 @@
 # Security updates
 
-Coeur does not update itself. Its engine is Chromium, which receives security fixes every week or two, so an old copy of Coeur has publicly known vulnerabilities. This page says how to notice an update, build it and hand it over.
+Its engine is Chromium, which receives security fixes every week or two, so an old copy of Coeur has publicly known vulnerabilities. Installed copies [update themselves](adr/0016-automatic-updates.md) once a new version is published, but somebody has to publish it. This page says how to notice an update, build it and hand it over.
 
 ## Notice
 
@@ -32,8 +32,8 @@ For a dependency alone, run `cargo update -p <crate>`, then steps 5 and 7.
 
 ## Update an installed copy
 
-Extract the new zip, close Coeur and run `install.cmd`. It checks the files, then replaces the program. Tabs, favourites and site data stay.
+From version 0.1.1, an installed copy finds a published version within a day of use and installs it when Coeur quits. For version 0.1.0 and copies that were not installed: extract the new zip, close Coeur and run `install.cmd`. It checks the files, then replaces the program. Tabs, favourites and site data stay.
 
 ## Go back
 
-Run `install.cmd` from the previous zip. Only do it when the new version does not work, because it brings back the vulnerabilities. Copy `%LOCALAPPDATA%\CoeurBrowser` first, with Coeur closed: an older Chromium may not read data written by a newer one.
+Turn off **Update automatically** in **Settings > General**, or the newer version comes back. Then run `install.cmd` from the previous zip. Only do it when the new version does not work, because it brings back the vulnerabilities. Copy `%LOCALAPPDATA%\CoeurBrowser` first, with Coeur closed: an older Chromium may not read data written by a newer one.

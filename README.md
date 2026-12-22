@@ -10,9 +10,9 @@
 A Windows 11 x86-64 browser prototype built with Rust and Chromium Embedded Framework (CEF). It aims for low memory and CPU use, with a native shell for tabs, workspaces, automatic tab sleep and resource use. See the [changelog](CHANGELOG.md), [tab architecture decision](docs/adr/0002-tabs.md), and [automatic sleep decision](docs/adr/0014-automatic-sleep.md).
 
 > [!WARNING]
-> **Coeur is missing recent Chrome security fixes, several of them critical.** Version 0.1.0 and earlier use Chromium 158.0.8127.108 or older, without the fixes Chrome published in December 2026. No stable CEF build, the engine Coeur is based on, has all of them yet. Until Coeur updates its engine, visit only sites you trust and do not use it for banking, email or other sensitive accounts.
+> **Coeur is missing recent Chrome security fixes, several of them critical.** Version 0.1.1 and earlier use Chromium 158.0.8127.108 or older, without the fixes Chrome published in December 2026. No stable CEF build, the engine Coeur is based on, has all of them yet. Until Coeur updates its engine, visit only sites you trust and do not use it for banking, email or other sensitive accounts.
 
-This is an experimental, unsigned alpha without automatic updates. See the [security review and remaining risks](docs/adr/0015-distribution.md).
+This is an experimental, unsigned alpha. See the [security review and remaining risks](docs/adr/0015-distribution.md).
 
 ## Install, update and remove
 
@@ -22,7 +22,9 @@ This is an experimental, unsigned alpha without automatic updates. See the [secu
 
 The program is not signed yet, so Windows may show a warning. To use Coeur without installing it, run `coeur_browser.exe` from the extracted folder.
 
-To update, close Coeur and run `install.cmd` from the new version. To remove it, use **Settings > Apps > Installed apps** in Windows. Both keep your tabs, favourites and site data. To delete these too, remove the folder `%LOCALAPPDATA%\CoeurBrowser` afterwards.
+Once installed, Coeur updates itself. Once a day it asks GitHub for a new version, downloads it in the background and installs it when you quit. **Restart to update** in the **⋯** menu does it at once. **Settings > General** shows the state, checks now, or turns this off. Nothing runs while Coeur is closed. See the [decision and its limits](docs/adr/0016-automatic-updates.md).
+
+Version 0.1.0 and copies that run without being installed do not update themselves. For these, close Coeur and run `install.cmd` from the new version. To remove Coeur, use **Settings > Apps > Installed apps** in Windows. Both keep your tabs, favourites and site data. To delete these too, remove the folder `%LOCALAPPDATA%\CoeurBrowser` afterwards.
 
 ## Build and run
 
@@ -208,7 +210,7 @@ The Windows entry point uses CEF's matching sandbox-enabled bootstrap executable
 
 ## Contributing and releases
 
-Every push to `main` and every pull request is formatted, linted, tested, built and launched once on Windows by [GitHub Actions](.github/workflows/ci.yml). The package is also installed, updated and removed there. Pushing a version tag publishes a release with the Windows zip, its SHA-256 checksum and the changelog section.
+Every push to `main` and every pull request is formatted, linted, tested, built and launched once on Windows by [GitHub Actions](.github/workflows/ci.yml). The package is also installed, updated and removed there. Pushing a version tag publishes a release with the Windows zip, its SHA-256 checksum, the file that installed copies read to update themselves, and the changelog section.
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) to propose a change or publish a version, and [security updates](docs/security-updates.md) to keep the engine current. `.\tools\package.ps1` makes the zip and its checksum in `target/package`.
 

@@ -1,6 +1,6 @@
 //! Settings: a list of sections and the rows of the selected one.
 use super::*;
-use crate::core::{Choice, Engine, valid_search};
+use crate::core::{Choice, Engine, now, valid_search};
 use crate::policy::Limits;
 
 const NAV: i32 = 180;
@@ -193,6 +193,8 @@ pub(in super::super) fn settings(
 
 fn general(rows: &mut Rows, status: &Status) {
     let engine = &status.session.engine;
+    updates(rows, status);
+    rows.space();
     rows.title("Search");
     rows.row(
         "Search engine",
@@ -260,15 +262,86 @@ fn general(rows: &mut Rows, status: &Status) {
         "Chromium 158. Free software under GPL 3.0.",
         Control::Button("Licences", Kind::Plain, Command::OpenLicences),
     );
+}
+
+fn updates(rows: &mut Rows, status: &Status) {
+    let session = status.session;
+    let automatic = !session.updates_off;
+    rows.title("Updates");
     rows.row(
-        "Updates",
-        "Coeur does not update itself yet. New versions are published on GitHub.",
+        "Update automatically",
+        if status.installed {
+            "Once a day, Coeur asks GitHub for a new version, downloads it, and installs it when you quit."
+        } else {
+            "Once a day, Coeur asks GitHub for a new version. This copy was not installed with install.cmd, so it cannot replace itself."
+        },
+        Control::Switch(automatic, Command::ToggleUpdates),
+    );
+    let releases = || {
+        let page = concat!(env!("CARGO_PKG_REPOSITORY"), "/releases");
         Control::Button(
             "See releases",
             Kind::Plain,
-            Command::OpenSaved(concat!(env!("CARGO_PKG_REPOSITORY"), "/releases").to_owned()),
+            Command::OpenSaved(page.to_owned()),
+        )
+    };
+    let check = |label| Control::Button(label, Kind::Plain, Command::CheckUpdates(automatic));
+    let retry = Control::Button("Try again", Kind::Plain, Command::CheckUpdates(true));
+    let (title, detail, control) = match status.update {
+        Update::None => {
+            let detail = match (Moment::local(session.updates_checked), Moment::local(now())) {
+                (Some(checked), Some(today)) => {
+                    let day = checked.heading(&today);
+                    format!("Last checked: {day}, {}.", checked.time())
+                }
+                _ => "Not checked yet.".to_owned(),
+            };
+            ("No newer version known".to_owned(), detail, check("Check now"))
+        }
+        Update::Checking => ("Checking…".to_owned(), String::new(), Control::None),
+        Update::Available(version) if status.installed => (
+            format!("Coeur {version} is available"),
+            "Around 200 MB to download.".to_owned(),
+            Control::Button("Download", Kind::Main, Command::CheckUpdates(true)),
         ),
-    );
+        Update::Available(version) => (
+            format!("Coeur {version} is available"),
+            "Download it from GitHub, then run install.cmd.".to_owned(),
+            releases(),
+        ),
+        Update::Downloading(version, percent) => (
+            format!("Downloading Coeur {version}"),
+            format!("{percent}%. You can keep browsing."),
+            Control::None,
+        ),
+        Update::Ready(version) => (
+            format!("Coeur {version} is ready"),
+            if automatic {
+                "It installs when you quit. To have it now, restart: your tabs come back after a few seconds."
+            } else {
+                "Restart to install it. Your tabs come back after a few seconds."
+            }
+            .to_owned(),
+            Control::Button("Restart now", Kind::Main, Command::RestartToUpdate),
+        ),
+        Update::CheckFailed => (
+            "Could not look for a new version".to_owned(),
+            "GitHub did not answer as expected. Check your connection.".to_owned(),
+            check("Try again"),
+        ),
+        Update::DownloadFailed(version) => (
+            format!("Coeur {version} could not be downloaded"),
+            "Check your connection and the free disk space.".to_owned(),
+            retry,
+        ),
+        Update::InstallFailed(version) => (
+            format!("Coeur {version} could not be installed"),
+            "The present version still works. Download the new one from GitHub, then run install.cmd."
+                .to_owned(),
+            releases(),
+        ),
+    };
+    rows.row(&title, &detail, control);
 }
 
 fn appearance(rows: &mut Rows, status: &Status) {
@@ -572,6 +645,50 @@ mod tests {
                         assert_fits(&sheet.items, sheet.w, sheet.h);
                     }
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn every_state_of_an_update_fits_and_offers_what_is_possible() {
+        let mut sample = Sample::new();
+        let version = Version::parse("10.20.30").unwrap();
+        for (update, installed, wanted) in [
+            (Update::None, true, Some(Command::CheckUpdates(true))),
+            (Update::Checking, true, None),
+            (
+                Update::Available(version),
+                true,
+                Some(Command::CheckUpdates(true)),
+            ),
+            (Update::Available(version), false, None),
+            (Update::Downloading(version, 40), true, None),
+            (Update::Ready(version), true, Some(Command::RestartToUpdate)),
+            (Update::CheckFailed, true, Some(Command::CheckUpdates(true))),
+            (
+                Update::DownloadFailed(version),
+                true,
+                Some(Command::CheckUpdates(true)),
+            ),
+            (Update::InstallFailed(version), true, None),
+        ] {
+            (sample.update, sample.installed) = (update, installed);
+            let look = looks()[0].page();
+            for w in [600, 1600] {
+                let sheet = settings(&sample.status(), Section::General, w, look, &measure);
+                assert_fits(&sheet.items, sheet.w, sheet.h);
+                let offered = sheet.items.iter().find_map(|item| match item {
+                    Item::Press(_, press)
+                        if matches!(
+                            press.command,
+                            Command::CheckUpdates(_) | Command::RestartToUpdate
+                        ) =>
+                    {
+                        Some(press.command.clone())
+                    }
+                    _ => None,
+                });
+                assert_eq!(offered, wanted, "{update:?}");
             }
         }
     }

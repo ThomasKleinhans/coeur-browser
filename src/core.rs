@@ -108,6 +108,10 @@ pub enum Command {
     BlockAdsAgain(String),
     ToggleBlocking,
     ToggleSleep,
+    ToggleUpdates,
+    /// Looks for a new version, and downloads it when asked to.
+    CheckUpdates(bool),
+    RestartToUpdate,
     /// Chooses what the dialog erases: everything, or only the history.
     EraseAll(bool),
     Erase,
@@ -196,6 +200,12 @@ pub struct Session {
     /// Unused tabs stay loaded.
     #[serde(default)]
     pub sleep_off: bool,
+    /// New versions are neither looked for nor installed unasked.
+    #[serde(default)]
+    pub updates_off: bool,
+    /// When GitHub last answered, in seconds since 1970.
+    #[serde(default)]
+    pub updates_checked: u64,
     /// False in sessions saved before favourites had a place in the sidebar.
     #[serde(default)]
     pub(super) tiles_chosen: bool,
@@ -225,6 +235,8 @@ impl Session {
             engine: Engine::default(),
             limits: Default::default(),
             sleep_off: false,
+            updates_off: false,
+            updates_checked: 0,
             tiles_chosen: true,
             next_id: 1,
             closed: VecDeque::new(),

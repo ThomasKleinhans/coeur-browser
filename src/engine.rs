@@ -11,6 +11,7 @@ mod downloads;
 mod page_check;
 mod permissions;
 mod quiet;
+pub mod updates;
 use blocking::Filter;
 pub use blocking::{blocked_count, load_rules, set_blocking};
 use downloads::Transfers;

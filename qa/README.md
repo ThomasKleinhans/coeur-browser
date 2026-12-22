@@ -36,10 +36,31 @@ maximize, restore and snap. It waits until nobody has used the PC for a minute.
 .\qa\setup-check.ps1
 ```
 
-Installs the zip in temporary folders, launches it, updates it, tries a damaged
-copy, then uninstalls it and checks that the data stays. It adds an entry to the
+Installs the zip in temporary folders, launches it, updates it by hand and as
+the browser does when it quits, tries damaged copies, then uninstalls it and checks that the data stays. It adds an entry to the
 installed apps of Windows for the duration of the check, and refuses to run when
 Coeur is installed.
+
+## Automatic updates
+
+```powershell
+try {
+    cargo build --locked --release --features tab-smoke
+    if ($LASTEXITCODE) { throw 'Test build failed' }
+    .\tools\package.ps1
+    python qa/update-check.py
+} finally {
+    . .\build.ps1
+    .\tools\package.ps1
+}
+```
+
+Requires Python 3.11 or later and `COEUR_BROWSER_SCREEN`. Installs that build in
+temporary folders and offers it made-up versions from a local server: a cut
+download, a damaged one, quitting halfway, the installation on exit and the
+restart. Only the `tab-smoke` build accepts another address than GitHub. Never
+publish that package. Like the setup check, it refuses to run when Coeur is
+installed.
 
 ## Smoke test and startup benchmark
 
@@ -172,7 +193,7 @@ Build with `tab-smoke` as above, then:
 python qa/scenes.py $exe target/scenes
 ```
 
-Requires `pillow`. Captures the 28 views in both themes, with made-up data. Look
+Requires `pillow`. Captures the 30 views in both themes, with made-up data. Look
 at the pictures: the check only fails when a view is missing.
 
 ## Sandbox
