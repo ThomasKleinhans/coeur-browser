@@ -52,4 +52,4 @@ jobs:
       - name: Package, install, update and uninstall
         run: |
           ./tools/package.ps1
-          ./qa/setup-check.ps1
+          try { ./qa/setup-check.ps1 } catch { "::error::$_"; throw }

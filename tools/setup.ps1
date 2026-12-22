@@ -9,6 +9,8 @@ param(
     [string]$Destination
 )
 $ErrorActionPreference = 'Stop'
+# Started from PowerShell 7, Windows PowerShell inherits a module path it cannot use.
+$env:PSModulePath = "$PSHOME\Modules"
 $name = 'Coeur Browser'
 $list = 'files.sha256'
 $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\CoeurBrowser'
