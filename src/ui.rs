@@ -3,13 +3,16 @@ mod bench;
 mod resources;
 #[cfg(feature = "tab-smoke")]
 mod smoke;
+mod wake;
+#[cfg(feature = "tab-smoke")]
+mod wake_check;
 use crate::{
     controls::{Controls, PageState, TabItem, site},
     core::{self, Command, Id, Session},
     engine::{self, Event},
 };
 use cef::*;
-use resources::{Activity, Manager};
+use resources::{Activity, Manager, WINDOW_CLOSE};
 use std::{
     cell::{Cell, RefCell},
     collections::{HashMap, HashSet},
@@ -61,6 +64,7 @@ fn invalidates_sleep(event: &Event) -> bool {
     matches!(
         event,
         Event::Interaction
+            | Event::Document
             | Event::Capture(_)
             | Event::Loading(true, ..)
             | Event::Address(_)
@@ -192,6 +196,7 @@ struct Live {
     back: bool,
     forward: bool,
     notice: String,
+    restore: Option<wake::Restore>,
 }
 
 struct Shell {
@@ -201,6 +206,8 @@ struct Shell {
     session: Session,
     start: String,
     live: HashMap<Id, Live>,
+    /// Views kept without a renderer, so Chromium retains their history.
+    asleep: HashMap<Id, Live>,
     retiring: HashSet<Id>,
     pending_selection: Option<Id>,
     shutdown_request: Option<Id>,
@@ -214,7 +221,8 @@ impl Shell {
         let id = self.session.active;
         self.pending_selection = self.retiring.contains(&id).then_some(id);
         self.error.clear();
-        if !self.live.contains_key(&id) && !self.retiring.contains(&id) {
+        if !self.wake(id) && !self.live.contains_key(&id) && !self.retiring.contains(&id) {
+            let restore = self.take_restore(id);
             let url = &self.session.active().url;
             let view = browser_view_create(
                 Some(&mut engine::client(id)),
@@ -244,6 +252,7 @@ impl Shell {
                             back: false,
                             forward: false,
                             notice: String::new(),
+                            restore,
                         },
                     );
                 } else {
@@ -321,6 +330,7 @@ impl Shell {
             Message::Browser(id, Event::Closed) => {
                 self.retiring.remove(&id);
                 self.resources.closed(id);
+                self.asleep.remove(&id);
                 if self.live.remove(&id).is_some() && !EXIT.get() {
                     self.error = "The page closed. Reload to try again.".into();
                     self.paint();
@@ -382,6 +392,13 @@ impl Shell {
                     }
                 }
             }
+            Message::Browser(id, Event::Position(message, position)) => {
+                self.position_measured(id, message, position);
+            }
+            Message::Browser(id, Event::Crashed) if self.resources.releasing.contains(&id) => {
+                acknowledge(id);
+                self.renderer_released(id);
+            }
             Message::Browser(id, ev) => {
                 if invalidates_sleep(&ev) {
                     acknowledge(id);
@@ -389,7 +406,11 @@ impl Shell {
                 self.receive(id, ev);
             }
         }
-        if self.destroyed && self.retiring.is_empty() && self.live.is_empty() {
+        if self.destroyed
+            && self.retiring.is_empty()
+            && self.live.is_empty()
+            && self.asleep.is_empty()
+        {
             quit_message_loop();
         }
     }
@@ -399,6 +420,22 @@ impl Shell {
         // ask the same host to close twice after intercepting DoClose.
         self.pending_selection = None;
         self.resources.confirm = None;
+        // Sleeping views cannot veto. Close them first, through the same path.
+        if let Some(id) = self.asleep.keys().next().copied()
+            && let Some(page) = self.asleep.remove(&id)
+        {
+            self.shutdown_request = Some(id);
+            let host = page.view.browser().and_then(|b| b.host());
+            self.live.insert(id, page);
+            if let Some(host) = host {
+                self.resources.pending.insert(id, WINDOW_CLOSE);
+                host.close_browser(0);
+            } else {
+                self.live.remove(&id);
+                self.shutdown();
+            }
+            return;
+        }
         // Keep the selected page available if another tab vetoes shutdown.
         let candidate = self
             .live
@@ -410,7 +447,7 @@ impl Shell {
             if let Some(host) = page.view.browser().and_then(|b| b.host()) {
                 // Preserve session membership even if a command cancels the
                 // window close before this host's asynchronous Ready arrives.
-                self.resources.pending.entry(id).or_insert("window close");
+                self.resources.pending.insert(id, WINDOW_CLOSE);
                 host.close_browser(0);
                 return;
             }
@@ -637,6 +674,10 @@ impl Shell {
         let selected = id == self.session.active;
         self.resources.sleeping.remove(&id);
         self.resources.pending.remove(&id);
+        self.resources.probes.remove(&id);
+        if let Some(page) = self.asleep.remove(&id) {
+            self.live.insert(id, page);
+        }
         if let Some(host) = self
             .live
             .get(&id)
@@ -674,6 +715,8 @@ impl Shell {
         }
         match ev {
             Event::Interaction => page.activity.interacted = true,
+            // Input belonged to the document that has just been replaced.
+            Event::Document => page.activity.interacted = false,
             Event::Capture(on) => page.activity.capture = on,
             Event::Popup(url) if self.shutdown_request.is_none() && core::safe_url(&url) => {
                 self.session.new_tab(url);
@@ -698,6 +741,9 @@ impl Shell {
                 page.loading = loading;
                 page.back = back;
                 page.forward = forward;
+                if !loading {
+                    page.restore_position(&tab.url);
+                }
                 if !loading && page.notice.is_empty() {
                     self.session.record_visit(id);
                 }
@@ -731,6 +777,7 @@ pub fn open(session: Session, start: &str) -> bool {
         session,
         start: start.to_owned(),
         live: HashMap::new(),
+        asleep: HashMap::new(),
         retiring: HashSet::new(),
         pending_selection: None,
         shutdown_request: None,
@@ -746,6 +793,7 @@ pub fn open(session: Session, start: &str) -> bool {
     #[cfg(feature = "tab-smoke")]
     if crate::is_fixture_url(start) {
         smoke::start();
+        wake_check::start();
     }
     #[cfg(feature = "resource-bench")]
     if crate::is_fixture_url(start) {

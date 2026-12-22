@@ -8,6 +8,10 @@ use cef::*;
 
 pub enum Event {
     Interaction,
+    /// A new main document replaced the previous one.
+    Document,
+    /// DevTools message ID and scroll offset in CSS pixels.
+    Position(i32, Option<[i32; 2]>),
     Capture(bool),
     Address(String),
     Title(String),
@@ -201,6 +205,14 @@ wrap_display_handler! {
 wrap_load_handler! {
     struct Load { id: Id }
     impl LoadHandler {
+        fn on_load_start(
+            &self, _browser: Option<&mut Browser>, frame: Option<&mut Frame>, _kind: TransitionType,
+        ) {
+            if frame.is_some_and(|f| f.is_main() != 0) {
+                event(self.id, Event::Document);
+            }
+        }
+
         fn on_loading_state_change(
             &self, _browser: Option<&mut Browser>, loading: i32, back: i32, forward: i32,
         ) {
@@ -222,6 +234,30 @@ wrap_load_handler! {
             }
         }
     }
+}
+
+pub fn position_observer(id: Id) -> DevToolsMessageObserver {
+    PositionObserver::new(id)
+}
+
+// Reads two numbers from one layout reply. Nothing else is copied or kept.
+wrap_dev_tools_message_observer! {
+    struct PositionObserver { id: Id }
+    impl DevToolsMessageObserver {
+        fn on_dev_tools_method_result(
+            &self, _browser: Option<&mut Browser>, message: i32, success: i32, result: Option<&[u8]>,
+        ) {
+            let position = result.filter(|_| success != 0).and_then(scroll_offset);
+            event(self.id, Event::Position(message, position));
+        }
+    }
+}
+
+fn scroll_offset(reply: &[u8]) -> Option<[i32; 2]> {
+    let reply: serde_json::Value = serde_json::from_slice(reply).ok()?;
+    let viewport = reply.get("cssLayoutViewport")?;
+    let read = |key| Some(viewport.get(key)?.as_f64()?.clamp(0.0, i32::MAX as f64) as i32);
+    Some([read("pageX")?, read("pageY")?])
 }
 
 fn load_error(code: Errorcode) -> String {
@@ -261,6 +297,26 @@ wrap_download_handler! {
             event(self.id, Event::Interaction);
             event(self.id, Event::Error("Downloads are not available yet".into()));
             1
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn scroll_offset_accepts_only_a_complete_layout_reply() {
+        let reply = br#"{"cssLayoutViewport":{"pageX":0,"pageY":1200.6,"clientWidth":800}}"#;
+        assert_eq!(scroll_offset(reply), Some([0, 1200]));
+        let negative = br#"{"cssLayoutViewport":{"pageX":-4,"pageY":1e300}}"#;
+        assert_eq!(scroll_offset(negative), Some([0, i32::MAX]));
+        for bad in [
+            &b"{}"[..],
+            b"",
+            br#"{"cssLayoutViewport":{"pageX":"1","pageY":2}}"#,
+        ] {
+            assert_eq!(scroll_offset(bad), None);
         }
     }
 }

@@ -66,6 +66,9 @@ pub struct Tab {
     pub workspace: Id,
     #[serde(default)]
     pub pinned: bool,
+    /// Reading position in CSS pixels, kept while the page sleeps.
+    #[serde(default)]
+    pub position: Option<[i32; 2]>,
 }
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
@@ -212,6 +215,7 @@ impl Session {
             protected: false,
             workspace,
             pinned: false,
+            position: None,
         });
         self.select(id);
         id
@@ -426,6 +430,7 @@ mod tests {
             session.new_tab(format!("https://example.org/{index}"));
         }
         session.tabs[0].title = "Title with é".to_owned();
+        session.tabs[1].position = Some([0, 1200]);
         session.select(first);
         session.save(&dir.0).unwrap();
         let mut restored = Session::load(&dir.0, START).unwrap();

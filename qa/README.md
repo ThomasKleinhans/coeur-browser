@@ -39,6 +39,21 @@ The `tab-smoke` feature drives navigation, three cycles of ten tabs, reopen,
 and a restart that must load only the selected tab. The last step restores the
 normal build.
 
+## Waking a sleeping tab
+
+```powershell
+try {
+    cargo build --locked --release --features tab-smoke
+    if ($LASTEXITCODE) { throw 'Test build failed' }
+    python qa/wake-check.py --exe $exe
+} finally {
+    . .\build.ps1
+}
+```
+
+Requires Python 3.11 or later. Checks position, history, session storage and
+submitted forms after sleep, then the position after a restart.
+
 ## Sandbox
 
 ```powershell

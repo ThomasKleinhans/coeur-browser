@@ -8,6 +8,9 @@ use crate::{
 };
 use std::time::{Duration, Instant};
 
+/// Pending reason of a page closed for good with its window.
+pub(super) const WINDOW_CLOSE: &str = "window close";
+
 pub(super) struct Activity {
     pub(super) allowed: bool,
     pub(super) interacted: bool,
@@ -40,6 +43,9 @@ pub(super) struct Manager {
     pub(super) sleeping: HashMap<Id, &'static str>,
     pub(super) last_reason: Option<&'static str>,
     last_close: Option<Instant>,
+    pub(super) probes: HashMap<Id, wake::Probe>,
+    /// Renderers this shell asked Chromium to end. Other exits are crashes.
+    pub(super) releasing: HashSet<Id>,
 }
 
 impl Manager {
@@ -53,11 +59,15 @@ impl Manager {
             sleeping: HashMap::new(),
             last_reason: None,
             last_close: None,
+            probes: HashMap::new(),
+            releasing: HashSet::new(),
         }
     }
 
     pub(super) fn closed(&mut self, id: Id) {
         self.pending.remove(&id);
+        self.probes.remove(&id);
+        self.releasing.remove(&id);
         self.last_close = Some(Instant::now());
     }
 }
@@ -166,7 +176,7 @@ impl Shell {
         self.controls
             .resources(&summary, active.protected, allowed, confirm);
         confirm.map(
-            |_| "Only the address and title are kept. Unsaved input can be lost and media stops.",
+            |_| "The page reloads later at the same place, with its history. Unsaved input can be lost and media stops.",
         )
     }
 
@@ -241,7 +251,9 @@ impl Shell {
             page.activity.allowed = false;
             if let Some(host) = page.view.browser().and_then(|b| b.host()) {
                 self.resources.pending.insert(id, reason);
-                host.close_browser(0);
+                if !self.probe_position(id, &host) {
+                    host.close_browser(0);
+                }
             } else {
                 self.error = "Page unavailable. Sleep cancelled.".into();
             }
@@ -304,10 +316,11 @@ impl Shell {
 }
 
 impl Live {
-    fn can_sleep(&self) -> bool {
+    pub(super) fn can_sleep(&self) -> bool {
         !self.loading
             && !self.activity.capture
             && !self.activity.interacted
             && self.notice.is_empty()
+            && !self.submitted()
     }
 }

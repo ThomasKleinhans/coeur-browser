@@ -1,6 +1,6 @@
 # 0003 · Resource management and tab hibernation
 
-Adopted for v0.0.3. Extend the [native CEF Views and session model](0002-tabs.md) with explicit tab sleep and Windows process-tree sampling.
+Adopted for v0.0.3. Waking is superseded by [0006](0006-wake-restoration.md). Extend the [native CEF Views and session model](0002-tabs.md) with explicit tab sleep and Windows process-tree sampling.
 
 ## Lifecycle and user data
 

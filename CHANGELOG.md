@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- A tab that wakes after sleep returns to its reading position and keeps its back and forward history. Closing the browser keeps the position of sleeping tabs, not their history.
+- A tab can sleep again after you follow a link in it. Pages with typed text, and pages reached by submitting a form, still stay loaded.
+
 ## 0.0.5
 
 - Added a burgundy dark shell, a compact sidebar and workspace indicators.
