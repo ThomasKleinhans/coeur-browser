@@ -475,6 +475,7 @@ fn draw(drawings: &mut Drawings, scale: f32, area: Area, art: &Art) -> Option<Im
                 } => art::popup_corner(size.0, *right, *bottom, *fill, *edge),
                 Art::Cut(radius, ground) => art::tint(size, *radius, 0, Some(*ground)),
                 Art::Blocks(blocks) => art::blocks(size, blocks),
+                Art::Logo(dark) => art::logo(*dark),
             })
         })
         .clone()

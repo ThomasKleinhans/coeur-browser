@@ -359,6 +359,25 @@ pub(super) fn discs(side: (i32, i32), discs: &[(f32, u32)]) -> Option<Image> {
     })
 }
 
+pub(super) const LOGO: (i32, i32) = (163, 36);
+
+/// Made by `tools/render-logo.py`.
+pub(super) fn logo(dark: bool) -> Option<Image> {
+    let (once, twice): (&[u8], &[u8]) = if dark {
+        (
+            include_bytes!("../../assets/brand/settings-dark-1x.png"),
+            include_bytes!("../../assets/brand/settings-dark-2x.png"),
+        )
+    } else {
+        (
+            include_bytes!("../../assets/brand/settings-light-1x.png"),
+            include_bytes!("../../assets/brand/settings-light-2x.png"),
+        )
+    };
+    let image = image_create()?;
+    (image.add_png(1.0, Some(once)) != 0 && image.add_png(2.0, Some(twice)) != 0).then_some(image)
+}
+
 /// Rounded rectangles painted in order: position, size, radius and color.
 pub(super) type Block = ((f32, f32), (f32, f32), f32, u32);
 

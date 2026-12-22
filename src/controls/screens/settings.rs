@@ -249,6 +249,12 @@ fn general(rows: &mut Rows, status: &Status) {
     );
     rows.space();
     rows.title("About");
+    rows.y += 6;
+    let dark = rows.scene.look.dark;
+    let (width, height) = art::LOGO;
+    rows.scene
+        .art(area(rows.x, rows.y, width, height), Art::Logo(dark));
+    rows.y += height + 14;
     rows.row(
         concat!("Coeur Browser ", env!("CARGO_PKG_VERSION")),
         "Chromium 158. Free software under GPL 3.0.",

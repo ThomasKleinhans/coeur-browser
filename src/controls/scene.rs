@@ -77,6 +77,8 @@ pub(super) enum Art {
     Cut(f32, u32),
     /// Rounded rectangles: position, size, radius and color.
     Blocks(Vec<art::Block>),
+    /// The logo with the name, for a dark or a light ground.
+    Logo(bool),
 }
 
 #[derive(Clone, Debug, PartialEq)]
