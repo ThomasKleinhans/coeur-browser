@@ -8,6 +8,7 @@
 - Sites can ask for the camera, microphone, location, notifications or clipboard. The answer is remembered per site and can be reset in the settings.
 - Added **Erase history** and **Erase browsing data** to the settings.
 - Requests to known ad and tracker addresses are blocked, with EasyList and EasyPrivacy. The settings show the count, allow ads on a site or turn blocking off.
+- Added printing with the Windows dialog (Ctrl+P).
 
 ## 0.0.5
 

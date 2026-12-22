@@ -26,6 +26,7 @@ pub enum Command {
     Back,
     Forward,
     Reload,
+    Print,
     Stop,
     Focus,
     Go(String),

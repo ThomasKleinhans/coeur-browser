@@ -51,6 +51,7 @@ enum Action {
     Back,
     Forward,
     Reload,
+    Print,
     Focus,
     AllowSleep,
     Sleep,
@@ -97,6 +98,7 @@ impl Action {
             Self::Back => Command::Back,
             Self::Forward => Command::Forward,
             Self::Reload => Command::Reload,
+            Self::Print => Command::Print,
             Self::Focus => Command::Focus,
             Self::AllowSleep => Command::AllowSleep,
             Self::Sleep => Command::Sleep,
@@ -321,6 +323,7 @@ const MENU: &[(&str, Action)] = &[
     ("Favourites", Action::Favorites),
     ("History", Action::History),
     ("Downloads", Action::Downloads),
+    ("Print (Ctrl+P)", Action::Print),
     ("Switch theme", Action::ToggleTheme),
     ("Settings (Ctrl+,)", Action::Settings),
 ];
@@ -1170,6 +1173,7 @@ impl Shortcut {
 const SHORTCUTS: &[Shortcut] = &[
     Shortcut::new(b'T' as i32, false, true, false, Action::New),
     Shortcut::new(b'K' as i32, false, true, false, Action::Palette),
+    Shortcut::new(b'P' as i32, false, true, false, Action::Print),
     Shortcut::new(b'J' as i32, false, true, false, Action::Downloads),
     Shortcut::new(b'D' as i32, false, true, false, Action::Favorite),
     Shortcut::new(b'B' as i32, true, true, false, Action::Compact),

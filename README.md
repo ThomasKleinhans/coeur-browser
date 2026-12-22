@@ -45,6 +45,7 @@ cargo test --locked --workspace
 | Back / Forward | Alt+Left / Alt+Right |
 | Reload | Ctrl+R or F5 |
 | Downloads | Ctrl+J |
+| Print | Ctrl+P |
 
 ### Search and local data
 
@@ -168,6 +169,7 @@ The Windows entry point uses CEF's matching sandbox-enabled bootstrap executable
 
 - The supported target is Windows 11 x86-64. The prototype has one window. User-initiated HTTP(S) links that request a supported tab disposition can open a new tab. Other pop-ups and links to other programs are blocked.
 - Restored background tabs initially use only session metadata. A live background view keeps its Chromium state until closed or discarded. This release implements discard and reload. Multi-window support, extensions, private browsing mode, and synchronization are not available.
+- Videos and calls that need H.264, HEVC or AAC, and protected streaming services, do not play. PDF files open in the browser. See the [details](docs/adr/0010-documents-and-media.md).
 - Web compatibility, hardware acceleration across drivers, IME, accessibility, and mixed-DPI behavior need broader coverage.
 
 ## Contributing and releases

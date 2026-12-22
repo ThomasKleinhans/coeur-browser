@@ -792,6 +792,12 @@ impl Shell {
                 }
             },
             Reload if browser.is_none() => self.show(),
+            // Opens the Windows dialog, which disables the window meanwhile.
+            Print => {
+                if let Some(host) = browser.and_then(|b| b.host()) {
+                    host.print();
+                }
+            }
             Back | Forward | Reload | Stop => {
                 if let Some(page) = self.live.get_mut(&id) {
                     page.activity.allowed = false;
