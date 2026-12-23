@@ -3,7 +3,11 @@
 use std::{
     collections::HashMap,
     os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle},
-    sync::{Arc, Mutex, mpsc},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicU64, Ordering},
+        mpsc,
+    },
     thread::{self, JoinHandle},
     time::{Duration, Instant},
 };
@@ -21,7 +25,12 @@ use windows_sys::Win32::{
     },
 };
 
-const PERIOD: Duration = Duration::from_secs(2);
+/// While the figures are on screen.
+pub const SHOWN: Duration = Duration::from_secs(2);
+/// While a memory limit can put a tab to sleep.
+pub const LIMITED: Duration = Duration::from_secs(10);
+/// While nobody needs the figures. The last one is ready for the menu.
+pub const RESTING: Duration = Duration::from_secs(60);
 
 #[derive(Clone, Copy, Default)]
 pub struct Sample {
@@ -34,6 +43,8 @@ pub struct Sample {
 #[derive(Default)]
 pub struct Monitor {
     latest: Arc<Mutex<Option<(Instant, Sample)>>>,
+    /// Milliseconds between two samples.
+    period: Arc<AtomicU64>,
     worker: Option<(mpsc::SyncSender<()>, JoinHandle<()>)>,
 }
 
@@ -41,6 +52,9 @@ impl Monitor {
     pub fn start() -> Self {
         let mut monitor = Self::default();
         let latest = monitor.latest.clone();
+        // Two samples in a row give the first processor figure.
+        let period = monitor.period.clone();
+        period.store(SHOWN.as_millis() as u64, Ordering::Relaxed);
         let (stop, receiver) = mpsc::sync_channel(1);
         let worker = thread::Builder::new()
             .name("tree-sampler".into())
@@ -52,10 +66,8 @@ impl Monitor {
                     if let Ok(mut slot) = latest.lock() {
                         *slot = sample.map(|value| (now, value));
                     }
-                    if !matches!(
-                        receiver.recv_timeout(PERIOD),
-                        Err(mpsc::RecvTimeoutError::Timeout)
-                    ) {
+                    let period = Duration::from_millis(period.load(Ordering::Relaxed));
+                    if receiver.recv_timeout(period) == Err(mpsc::RecvTimeoutError::Disconnected) {
                         break;
                     }
                 }
@@ -64,17 +76,29 @@ impl Monitor {
         monitor
     }
 
-    /// The UI never waits for a snapshot or a locked result.
-    pub fn latest(&self) -> Option<Sample> {
+    /// Sets the time between two samples. A shorter one starts now.
+    pub fn every(&self, period: Duration) {
+        let period = period.as_millis() as u64;
+        if self.period.swap(period, Ordering::Relaxed) > period
+            && let Some((wake, _)) = &self.worker
+        {
+            // A full channel means that the worker is about to look anyway.
+            let _ = wake.try_send(());
+        }
+    }
+
+    /// The UI never waits for a snapshot or a locked result. The time tells
+    /// when the figures were taken.
+    pub fn latest(&self) -> Option<(Instant, Sample)> {
         let (at, sample) = (*self.latest.try_lock().ok()?)?;
-        (at.elapsed() < PERIOD * 3).then_some(sample)
+        (at.elapsed() < RESTING * 2).then_some((at, sample))
     }
 }
 
 impl Drop for Monitor {
     fn drop(&mut self) {
         if let Some((stop, worker)) = self.worker.take() {
-            drop(stop); // Wake recv_timeout immediately.
+            drop(stop); // Ends recv_timeout immediately.
             let _ = worker.join();
         }
     }
@@ -277,12 +301,35 @@ mod tests {
         assert!(monitor.latest().is_none());
         drop(slot);
         assert_eq!(
-            monitor.latest().map(|value| value.private_bytes),
+            monitor.latest().map(|(_, value)| value.private_bytes),
             Some(4096)
         );
 
-        let stale = Instant::now() - PERIOD * 3;
+        let Some(stale) = Instant::now().checked_sub(RESTING * 2) else {
+            return; // Windows has just started.
+        };
         *monitor.latest.lock().expect("sampler mutex") = Some((stale, sample));
         assert!(monitor.latest().is_none());
+    }
+
+    #[test]
+    fn a_shorter_period_measures_at_once() {
+        fn newer(monitor: &Monitor, than: Option<Instant>) -> Instant {
+            let start = Instant::now();
+            loop {
+                if let Some((at, _)) = monitor.latest()
+                    && Some(at) != than
+                {
+                    return at;
+                }
+                assert!(start.elapsed() < SHOWN / 2, "no new sample");
+                thread::sleep(Duration::from_millis(5));
+            }
+        }
+        let monitor = Monitor::start();
+        let first = newer(&monitor, None);
+        monitor.every(RESTING);
+        monitor.every(SHOWN);
+        newer(&monitor, Some(first));
     }
 }

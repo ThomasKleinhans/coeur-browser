@@ -2,8 +2,11 @@
 //! keeping records of browsing that this browser neither shows nor uses.
 use super::*;
 
-const SWITCHES: [&str; 5] = [
+const SWITCHES: [&str; 6] = [
     "disable-background-networking",
+    // Gemini in Chrome and Google's online voices. Coeur offers neither, and
+    // the first one keeps a process of its own.
+    "disable-component-extensions-with-background-pages",
     "disable-component-update",
     "disable-domain-reliability",
     "disable-sync",
@@ -11,7 +14,7 @@ const SWITCHES: [&str; 5] = [
 ];
 
 /// Names change between Chromium versions. `qa/network-check.py` tells.
-const FEATURES: [&str; 7] = [
+const FEATURES: [&str; 8] = [
     "OptimizationHints",
     // Keeps visited addresses in a file of its own.
     "SegmentationPlatform",
@@ -21,6 +24,8 @@ const FEATURES: [&str; 7] = [
     "AimServerEligibilityEnabled",
     "AimServerRequestOnStartupEnabled",
     "AimServerRequestOnIdentityChangeEnabled",
+    // Keeps an empty page process ready at all times. Tabs open as fast without.
+    "SpareRendererForSitePerProcess",
 ];
 
 const PREFERENCES: [(&str, bool); 7] = [
@@ -53,12 +58,35 @@ wrap_app! {
                 list.push_str(name);
             }
             line.append_switch_with_value(Some(&key), Some(&CefString::from(list.as_str())));
+            #[cfg(feature = "resource-bench")]
+            try_switches(line);
             #[cfg(feature = "tab-smoke")]
             if let Ok(path) = std::env::var("COEUR_BROWSER_NETLOG") {
                 let key = CefString::from("log-net-log");
                 line.append_switch_with_value(Some(&key), Some(&CefString::from(path.as_str())));
             }
         }
+    }
+}
+
+/// Lets a benchmark compare Chromium settings with one build, for example
+/// `COEUR_BROWSER_SWITCHES="disable-features=A,B;renderer-process-limit=8"`.
+/// Feature lists are added to the ones above.
+#[cfg(feature = "resource-bench")]
+fn try_switches(line: &mut CommandLine) {
+    let Ok(wanted) = std::env::var("COEUR_BROWSER_SWITCHES") else {
+        return;
+    };
+    for switch in wanted.split(';').filter(|switch| !switch.is_empty()) {
+        let (name, value) = switch.split_once('=').unwrap_or((switch, ""));
+        let key = CefString::from(name);
+        let before = CefString::from(&line.switch_value(Some(&key))).to_string();
+        let value = if name.ends_with("-features") && !before.is_empty() {
+            format!("{before},{value}")
+        } else {
+            value.to_owned()
+        };
+        line.append_switch_with_value(Some(&key), Some(&CefString::from(value.as_str())));
     }
 }
 

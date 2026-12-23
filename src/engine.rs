@@ -13,7 +13,7 @@ mod permissions;
 mod quiet;
 pub mod updates;
 use blocking::Filter;
-pub use blocking::{blocked_count, load_rules, set_blocking};
+pub use blocking::{blocked_count, load_rules, rules_ready, set_blocking};
 use downloads::Transfers;
 pub use downloads::cancel_download;
 pub use page_check::{Verdict, ask_frames, child_app};
@@ -448,6 +448,19 @@ pub fn erase_network_data() {
         context.clear_http_cache(Some(&mut Finished::new()));
         context.clear_http_auth_credentials(Some(&mut Finished::new()));
         context.clear_certificate_exceptions(None);
+    }
+}
+
+/// Sends Chromium the signal it reacts to when the computer runs short of
+/// memory, at its lower level. Pages keep their state.
+pub fn release_caches(host: &BrowserHost) {
+    if let Some(mut parameters) = dictionary_value_create() {
+        parameters.set_string(Some(&"level".into()), Some(&"moderate".into()));
+        host.execute_dev_tools_method(
+            0,
+            Some(&"Memory.simulatePressureNotification".into()),
+            Some(&mut parameters),
+        );
     }
 }
 

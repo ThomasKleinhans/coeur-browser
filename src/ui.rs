@@ -55,6 +55,8 @@ enum Message {
     Destroyed,
     ThemeChanged,
     WindowGeometry,
+    /// Shows what the last page events changed, all at once.
+    Repaint,
     /// A short message has been shown long enough.
     Expired(u64),
 }
@@ -278,6 +280,8 @@ struct Shell {
     /// Tab that goes to the workspace being created.
     moving: Option<Id>,
     /// The page takes the keyboard after the next paint.
+    /// A repaint is on its way.
+    repaint: Cell<bool>,
     to_page: Cell<bool>,
     asked_to_sleep: Option<Id>,
     updates: updates::Updates,
@@ -377,6 +381,7 @@ impl Shell {
     }
 
     fn paint(&self) {
+        self.repaint.set(false);
         let tabs: Vec<TabItem> = self
             .session
             .workspace_tabs()
@@ -461,6 +466,16 @@ impl Shell {
     }
 
     fn handle(&mut self, msg: Message) {
+        if matches!(
+            msg,
+            Message::Command(_)
+                | Message::Browser(
+                    _,
+                    Event::Document | Event::Loading(..) | Event::Interaction(_)
+                )
+        ) {
+            self.mark_used();
+        }
         match msg {
             Message::Destroyed => self.destroyed = true,
             Message::Browser(id, Event::Closed) => {
@@ -486,6 +501,11 @@ impl Shell {
                 self.paint();
             }
             Message::WindowGeometry => self.paint(),
+            Message::Repaint => {
+                if self.repaint.take() {
+                    self.paint();
+                }
+            }
             Message::Expired(message) => self.expire(message),
             Message::Startup => {
                 let quiet = engine::set_preferences();
@@ -582,6 +602,7 @@ impl Shell {
         if !self.session.has_private_tabs() {
             self.private = None;
         }
+        self.pace();
         if self.destroyed
             && self.retiring.is_empty()
             && self.live.is_empty()
@@ -798,7 +819,11 @@ impl Shell {
             }
             _ => return,
         }
-        self.paint();
+        // Pages report several changes in a row, and drawing takes longer than
+        // noting them.
+        if !self.repaint.replace(true) {
+            post(Message::Repaint);
+        }
     }
 }
 
@@ -818,7 +843,7 @@ pub fn open(session: Session, start: &str) -> bool {
     controls::set_window_icon(window.window_handle().0.cast());
     engine::set_blocking(session.blocking_off, &session.ads_allowed);
     controls.apply_theme(&window, &session, false);
-    let shell = Shell {
+    let mut shell = Shell {
         resources: Manager::new(&session.limits),
         window,
         controls,
@@ -838,12 +863,13 @@ pub fn open(session: Session, start: &str) -> bool {
         open: Open::default(),
         messages: 0,
         moving: None,
+        repaint: Cell::default(),
         to_page: Cell::default(),
         asked_to_sleep: None,
         updates: updates::Updates::new(),
     };
     shell.window.show();
-    resources::schedule();
+    shell.tick_in(resources::TICK);
     SHELL.with_borrow_mut(|slot| *slot = Some(shell));
     // Let the native window be shown at its initial display scale before
     // attaching the first browser view and starting its navigation.

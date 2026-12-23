@@ -37,6 +37,19 @@ fn keeps_panel(command: &Command) -> bool {
     )
 }
 
+wrap_task! {
+    struct Filtered { id: Id }
+    impl Task {
+        fn execute(&self) {
+            SHELL.with_borrow(|slot| {
+                if let Some(shell) = slot && !EXIT.get() {
+                    shell.reload_filtered(self.id);
+                }
+            });
+        }
+    }
+}
+
 impl Shell {
     pub(super) fn status(&self) -> Status<'_> {
         let id = self.session.active;
@@ -498,11 +511,14 @@ impl Shell {
     /// Applies to the current page at once.
     fn blocking_changed(&mut self) {
         engine::set_blocking(self.session.blocking_off, &self.session.ads_allowed);
-        if let Some(browser) = self
-            .live
-            .get(&self.session.active)
-            .and_then(|page| page.view.browser())
-        {
+        self.reload_filtered(self.session.active);
+    }
+
+    /// Loads a page again once the rules it needs are there.
+    fn reload_filtered(&self, id: Id) {
+        if !engine::rules_ready() {
+            post_delayed_task(ThreadId::UI, Some(&mut Filtered::new(id)), 20);
+        } else if let Some(browser) = self.live.get(&id).and_then(|page| page.view.browser()) {
             browser.reload();
         }
     }

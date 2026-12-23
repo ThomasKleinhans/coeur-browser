@@ -22,6 +22,11 @@ python .\benchmarks\compare.py --browser firefox --tabs 50 --runs 3 --out target
   discarded, and records which page state comes back. Firefox also needs
   `selenium` and `--geckodriver` with the path of a local GeckoDriver.
 
+`COEUR_BROWSER_SWITCHES` gives the instrumented build more Chromium settings, to
+compare them without building again, for example
+`disable-features=A,B;renderer-process-limit=8`. Give a run at least 45 seconds
+of `--settle` to include the release of the caches after 30 seconds without use.
+
 Quick check of launch, readiness, measurement and shutdown:
 
 ```powershell

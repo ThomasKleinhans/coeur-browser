@@ -4,7 +4,7 @@ use super::*;
 use crate::{
     controls::{TabState, Usage},
     core::{Limits, Tab},
-    monitor::Monitor,
+    monitor::{self, Monitor},
     policy::{Candidate, Policy, Reason},
 };
 use std::time::{Duration, Instant};
@@ -49,6 +49,14 @@ pub(super) struct Manager {
     // until the host actually closes so a late Ready can never delete a tab.
     pub(super) pending: HashMap<Id, &'static str>,
     pub(super) sleeping: HashMap<Id, &'static str>,
+    /// Number of the scheduled tick. An older one does nothing.
+    turn: u32,
+    /// The figures are on screen.
+    shown: bool,
+    /// The last tick put a tab to sleep, and there may be more to do.
+    working: bool,
+    /// When the browser was last used, until its caches are released.
+    used: Option<Instant>,
     /// What the settings say about the last tab put to sleep.
     pub(super) last: Option<String>,
     last_close: Option<Instant>,
@@ -67,6 +75,10 @@ impl Manager {
             selected: None,
             pending: HashMap::new(),
             sleeping: HashMap::new(),
+            turn: 0,
+            shown: false,
+            working: false,
+            used: None,
             last: None,
             last_close: None,
             probes: HashMap::new(),
@@ -84,31 +96,98 @@ impl Manager {
 }
 
 wrap_task! {
-    struct Poll {}
+    struct Poll { turn: u32 }
     impl Task {
         fn execute(&self) {
             SHELL.with_borrow_mut(|state| {
-                if let Some(shell) = state && !EXIT.get() && !shell.destroyed {
+                if let Some(shell) = state
+                    && shell.resources.turn == self.turn && !EXIT.get() && !shell.destroyed
+                {
                     shell.resource_tick();
                     shell.update_tick();
-                    schedule();
+                    shell.release_caches();
+                    let fast = shell.resources.shown || shell.resources.working;
+                    shell.tick_in(if fast { FAST_TICK } else { TICK });
                 }
             });
         }
     }
 }
 
-pub(super) fn schedule() {
-    // The integration build has many tabs to put to sleep, one at each tick.
-    let period = if cfg!(feature = "tab-smoke") {
-        250
-    } else {
-        2000
-    };
-    post_delayed_task(ThreadId::UI, Some(&mut Poll::new()), period);
-}
+// The integration build has many tabs to put to sleep, one at each tick.
+pub(super) const TICK: i64 = if cfg!(feature = "tab-smoke") {
+    250
+} else {
+    10_000
+};
+const FAST_TICK: i64 = if cfg!(feature = "tab-smoke") {
+    250
+} else {
+    2000
+};
+/// Time for the process of a closed page to end.
+const ENDING: Duration = Duration::from_secs(1);
+/// Time for a sample to be taken when the figures appear.
+const FIRST_TICK: i64 = 150;
+/// Without use for this long, the browser gives its caches back.
+const CACHES: Duration = Duration::from_secs(30);
 
 impl Shell {
+    /// Replaces the scheduled tick.
+    pub(super) fn tick_in(&mut self, delay: i64) {
+        self.resources.turn = self.resources.turn.wrapping_add(1);
+        let mut poll = Poll::new(self.resources.turn);
+        post_delayed_task(ThreadId::UI, Some(&mut poll), delay);
+    }
+
+    /// Measures as often as the figures are needed. Call after any change.
+    pub(super) fn pace(&mut self) {
+        let shown = self.shows_usage();
+        let limited =
+            !self.session.sleep_off && self.resources.policy.budget_mib > 0 && self.live.len() > 1;
+        self.resources
+            .monitor
+            .every(if shown || cfg!(feature = "tab-smoke") {
+                monitor::SHOWN
+            } else if limited {
+                monitor::LIMITED
+            } else {
+                monitor::RESTING
+            });
+        let shown = shown || self.shows_assistants();
+        if shown && !self.resources.shown {
+            self.tick_in(FIRST_TICK);
+        }
+        self.resources.shown = shown;
+    }
+
+    /// The caches may have grown.
+    pub(super) fn mark_used(&mut self) {
+        self.resources.used = Some(Instant::now());
+    }
+
+    /// Asks Chromium once, after each period of use, to give back what it keeps
+    /// only to go faster. Most of it is graphics memory.
+    fn release_caches(&mut self) {
+        if self.shutdown_request.is_some()
+            || self.resources.used.is_none_or(|at| at.elapsed() < CACHES)
+        {
+            return;
+        }
+        // Any page can pass the request on, so spare the one being read.
+        let hidden = self.live.iter().find(|(id, page)| {
+            **id != self.session.active && !page.loading && page.failure.is_none()
+        });
+        let host = hidden
+            .map(|(_, page)| page)
+            .or_else(|| self.live.get(&self.session.active))
+            .and_then(|page| page.view.browser()?.host());
+        if let Some(host) = host {
+            self.resources.used = None;
+            engine::release_caches(&host);
+        }
+    }
+
     pub(super) fn selection_changed(&mut self) {
         let active = self.session.active;
         let old = self.resources.selected.replace(active);
@@ -163,7 +242,8 @@ impl Shell {
     }
 
     pub(super) fn usage(&self) -> Option<Usage> {
-        let sample = self.resources.monitor.latest().filter(|s| s.complete)?;
+        let (_, sample) = self.resources.monitor.latest()?;
+        sample.complete.then_some(())?;
         Some(Usage {
             megabytes: sample.private_bytes >> 20,
             cpu: sample.cpu_percent,
@@ -220,6 +300,7 @@ impl Shell {
     /// Records why a tab went to sleep, for the settings.
     pub(super) fn fell_asleep(&mut self, id: Id, reason: &'static str) {
         self.resources.sleeping.insert(id, reason);
+        self.mark_used();
         let title = self
             .session
             .tabs
@@ -274,23 +355,19 @@ impl Shell {
         if self.shows_usage() || self.shows_assistants() {
             self.paint();
         }
+        self.resources.working = !self.resources.pending.is_empty();
         let r = &self.resources;
         if self.session.sleep_off || !r.pending.is_empty() || !self.retiring.is_empty() {
             return;
         }
         // Asking again at each tick would wake the page for nothing.
         let retry = r.policy.cooldown * 5;
-        // A sample stays valid for six seconds. Don't apply pre-close memory
-        // pressure twice, even if the worker has stopped updating.
+        // The memory of a page that has just closed does not count again.
         let memory = r
             .monitor
             .latest()
-            .filter(|s| {
-                s.complete
-                    && r.last_close
-                        .is_none_or(|at| at.elapsed() >= Duration::from_secs(6))
-            })
-            .map(|s| s.private_bytes >> 20);
+            .filter(|(at, s)| s.complete && r.last_close.is_none_or(|closed| *at > closed + ENDING))
+            .map(|(_, s)| s.private_bytes >> 20);
         let pages: Vec<_> = self
             .session
             .tabs
@@ -313,6 +390,7 @@ impl Shell {
             })
             .collect();
         if let Some((id, reason)) = r.policy.candidate(&pages, memory) {
+            self.resources.working = true;
             self.begin_sleep(
                 id,
                 match reason {

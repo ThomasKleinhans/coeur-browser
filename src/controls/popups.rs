@@ -16,7 +16,7 @@ impl Layer {
     fn open(window: &Window, scale: f32) -> Option<Self> {
         // The background stays transparent, so the rounded corners show what
         // is behind them.
-        let surface = Surface::new(0, scale)?;
+        let surface = Surface::new(0)?;
         let overlay = window.add_overlay_view(
             Some(&mut View::from(&surface.panel)),
             DockingMode::CUSTOM,

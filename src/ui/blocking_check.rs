@@ -55,8 +55,9 @@ fn tick(shell: &mut Shell, phase: u32) {
         4 if ready && blocked >= 3 => (vec![ToggleBlocking], 5, 1500),
         5 if ready && blocked == 0 => (vec![Go(format!("{other}/page?all-off"))], 6, 1500),
         6 if ready && blocked == 0 => (vec![ToggleBlocking], 7, 1500),
-        // An address the user opens is never blocked.
-        7 if ready => (vec![Go(format!("{other}/ad_header.js?opened"))], 8, 1500),
+        // The rules come back before the page does. An address the user opens is
+        // never blocked.
+        7 if ready && blocked >= 3 => (vec![Go(format!("{other}/ad_header.js?opened"))], 8, 1500),
         8 | 31 if ready => (vec![CloseWindow], 99, 1000),
         _ => {
             schedule(phase, 30);

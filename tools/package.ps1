@@ -25,6 +25,9 @@ $files = @('coeur_browser.exe', 'coeur_browser.dll', 'COEUR_BROWSER_LICENSE.txt'
 $files += (Get-ChildItem "$root/target/cef/Release/*" -Include *.dll, *.bin, *.json).Name
 $files += (Get-ChildItem "$root/target/cef/Resources").Name
 foreach ($file in $files) { Copy-Item (Join-Path $release $file) $folder -Recurse }
+# Coeur speaks English, and CEF opens no other language on its own.
+Get-ChildItem "$folder/locales" -Exclude 'en-US*.pak' | Remove-Item
+if (!(Test-Path "$folder/locales/en-US.pak")) { throw 'The English texts of CEF are missing.' }
 Copy-Item "$PSScriptRoot/setup.ps1", "$PSScriptRoot/install.cmd" $folder
 
 # The setup checks this list before it installs, and removes only these files.

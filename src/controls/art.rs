@@ -8,7 +8,6 @@ use std::cell::Cell;
 const SIDE: usize = 96;
 const ICONS: usize = 27;
 const MASKS: &[u8; ICONS * SIDE * SIDE] = include_bytes!("../../assets/shell/masks.bin");
-const SCALES: [f32; 4] = [1.0, 1.25, 1.5, 2.0];
 
 /// Order of the SVG files in `assets/shell`, see `tools/render-icons.py`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -91,52 +90,44 @@ fn area(mask: &[u8], side: usize, x: f32, y: f32, size: f32, px: f32) -> f32 {
 }
 
 thread_local! {
-    static ONLY: Cell<Option<f32>> = const { Cell::new(None) };
+    static SCALE: Cell<f32> = const { Cell::new(1.0) };
 }
 
-/// Draws the images made by `build` for one display scale only. Panels that are
-/// rebuilt when they open do not need the other three.
-pub(super) fn at_scale<T>(scale: f32, build: impl FnOnce() -> T) -> T {
-    let before = ONLY.replace(Some(scale));
-    let built = build();
-    ONLY.set(before);
-    built
+/// Sets the scale of the display. Images are drawn for this one only, so they
+/// have to be drawn again when it changes.
+pub(super) fn set_scale(scale: f32) {
+    SCALE.set(scale);
 }
 
 /// `draw` receives a pixel center and the pixel size, in logical units, and
 /// composes premultiplied color.
 fn raster(width: i32, height: i32, draw: impl Fn(f32, f32, f32, &mut Pixel)) -> Option<Image> {
     let image = image_create()?;
-    let only = ONLY.get();
-    for &scale in only.as_ref().map_or(&SCALES[..], std::slice::from_ref) {
-        let w = (width as f32 * scale).ceil() as i32;
-        let h = (height as f32 * scale).ceil() as i32;
-        let mut pixels = Vec::with_capacity((w * h * 4) as usize);
-        for y in 0..h {
-            for x in 0..w {
-                let mut pixel = Pixel::default();
-                draw(
-                    (x as f32 + 0.5) / scale,
-                    (y as f32 + 0.5) / scale,
-                    1.0 / scale,
-                    &mut pixel,
-                );
-                pixels.extend(pixel.0.map(|c| (c * 255.0).round() as u8));
-            }
-        }
-        if image.add_bitmap(
-            scale,
-            w,
-            h,
-            ColorType::RGBA_8888,
-            AlphaType::PREMULTIPLIED,
-            Some(&pixels),
-        ) == 0
-        {
-            return None;
+    let scale = SCALE.get();
+    let w = (width as f32 * scale).ceil() as i32;
+    let h = (height as f32 * scale).ceil() as i32;
+    let mut pixels = Vec::with_capacity((w * h * 4) as usize);
+    for y in 0..h {
+        for x in 0..w {
+            let mut pixel = Pixel::default();
+            draw(
+                (x as f32 + 0.5) / scale,
+                (y as f32 + 0.5) / scale,
+                1.0 / scale,
+                &mut pixel,
+            );
+            pixels.extend(pixel.0.map(|c| (c * 255.0).round() as u8));
         }
     }
-    Some(image)
+    let added = image.add_bitmap(
+        scale,
+        w,
+        h,
+        ColorType::RGBA_8888,
+        AlphaType::PREMULTIPLIED,
+        Some(&pixels),
+    );
+    (added != 0).then_some(image)
 }
 
 #[derive(Default)]

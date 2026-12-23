@@ -183,7 +183,7 @@ pub struct Controls {
     maximized: Cell<Option<bool>>,
     corners: Vec<(OverlayController, LabelButton)>,
     last_geometry: Cell<Option<(i32, i32, i32, i32)>>,
-    look: Cell<Option<(Theme, usize)>>,
+    look: Cell<Option<(Theme, usize, f32)>>,
     palette: Cell<Palette>,
     loading_shown: Cell<Option<bool>>,
     sheet: RefCell<Option<Cover>>,
@@ -207,7 +207,7 @@ impl Bars {
     fn install(scale: f32) -> Option<Self> {
         let slot = || -> Option<(Panel, Surface)> {
             let (panel, _) = stack(true, Insets::default(), 0, AxisAlignment::START)?;
-            let surface = Surface::new(0, scale)?;
+            let surface = Surface::new(0)?;
             add_panel(&panel, &surface.panel);
             Some((panel, surface))
         };
@@ -225,7 +225,7 @@ impl Bars {
         }
         self.scale = scale;
         for (slot, surface) in self.slots.iter().zip(&mut self.surfaces) {
-            if let Some(new) = Surface::new(0, scale) {
+            if let Some(new) = Surface::new(0) {
                 slot.remove_child_view(Some(&mut View::from(&surface.panel)));
                 add_panel(slot, &new.panel);
                 *surface = new;
@@ -543,10 +543,13 @@ impl Controls {
         } else {
             session.tint()
         };
-        let look = Some((session.theme, tint));
+        // Images are drawn for one display scale.
+        let scale = popups::scale(window);
+        let look = Some((session.theme, tint, scale));
         if self.look.replace(look) == look && !force {
             return;
         }
+        art::set_scale(scale);
         let colors = Palette::of(session.theme, tint);
         self.palette.set(colors);
         colors.install(window);
@@ -748,7 +751,7 @@ impl Controls {
         let size = self.content.size();
         let mut added = false;
         if slot.is_none() {
-            let Some(surface) = Surface::new(look.ground, scale) else {
+            let Some(surface) = Surface::new(look.ground) else {
                 return changed;
             };
             let Some(scroll) = Scroller::new(&surface.panel) else {

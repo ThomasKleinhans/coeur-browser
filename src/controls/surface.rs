@@ -117,7 +117,6 @@ pub(super) struct Surface {
     places: Places,
     shown: Vec<(Item, Node)>,
     drawings: Drawings,
-    scale: f32,
 }
 
 fn rect(area: Area) -> Rect {
@@ -130,7 +129,7 @@ fn rect(area: Area) -> Rect {
 }
 
 impl Surface {
-    pub fn new(fill: u32, scale: f32) -> Option<Self> {
+    pub fn new(fill: u32) -> Option<Self> {
         let size = Rc::new(Cell::new((1, 1)));
         let fill = Rc::new(Cell::new(fill));
         let places = Places::default();
@@ -147,7 +146,6 @@ impl Surface {
             places,
             shown: Vec::new(),
             drawings: Drawings::default(),
-            scale,
         })
     }
 
@@ -231,14 +229,14 @@ impl Surface {
             }
             (Item::Art(_, before), Item::Art(area, art), Node::Label(label)) => {
                 if before != art || moved {
-                    let image = draw(&mut self.drawings, self.scale, *area, art);
+                    let image = draw(&mut self.drawings, *area, art);
                     bare(label, area.w, area.h);
                     label.set_image(ButtonState::DISABLED, image.clone().as_mut());
                 }
             }
             (Item::Press(..), Item::Press(area, press), Node::Press(button, command)) => {
                 command.replace(press.command.clone());
-                dress(&mut self.drawings, self.scale, button, *area, press);
+                dress(&mut self.drawings, button, *area, press);
             }
             (Item::Entry(_, before), Item::Entry(_, entry), Node::Entry(field, fill))
                 if before.field == entry.field =>
@@ -286,7 +284,7 @@ impl Surface {
             Item::Art(area, art) => {
                 let label = image_surface()?;
                 bare(&label, area.w, area.h);
-                let image = draw(&mut self.drawings, self.scale, *area, art);
+                let image = draw(&mut self.drawings, *area, art);
                 label.set_image(ButtonState::DISABLED, image.clone().as_mut());
                 Node::Label(label)
             }
@@ -294,7 +292,7 @@ impl Surface {
                 let command = Rc::new(RefCell::new(press.command.clone()));
                 let mut delegate = Pushed::new(command.clone());
                 let button = label_button_create(Some(&mut delegate), None)?;
-                dress(&mut self.drawings, self.scale, &button, *area, press);
+                dress(&mut self.drawings, &button, *area, press);
                 Node::Press(button, command)
             }
             Item::Entry(_, entry) => {
@@ -308,7 +306,7 @@ impl Surface {
                 look,
                 ..
             } => {
-                let mut inner = Surface::new(look.ground, self.scale)?;
+                let mut inner = Surface::new(look.ground)?;
                 inner.show((area.w, *height), look.ground, items.clone());
                 let scroll = Scroller::new(&inner.panel)?;
                 scroll.theme(look);
@@ -425,7 +423,7 @@ fn write(label: &LabelButton, area: Area, text: &str, font: Font, color: u32, al
     label.set_text(Some(&CefString::from(text)));
 }
 
-fn dress(drawings: &mut Drawings, scale: f32, button: &LabelButton, area: Area, press: &Press) {
+fn dress(drawings: &mut Drawings, button: &LabelButton, area: Area, press: &Press) {
     bare(button, area.w, area.h);
     let mut state = |state, tint: u32| {
         let key = format!(
@@ -434,11 +432,7 @@ fn dress(drawings: &mut Drawings, scale: f32, button: &LabelButton, area: Area, 
         );
         let image = drawings.entry(key).or_insert_with(|| {
             (tint >> 24 != 0 || press.ground.is_some())
-                .then(|| {
-                    art::at_scale(scale, || {
-                        art::tint((area.w, area.h), press.radius, tint, press.ground)
-                    })
-                })
+                .then(|| art::tint((area.w, area.h), press.radius, tint, press.ground))
                 .flatten()
         });
         button.set_image(state, image.as_mut());
@@ -450,7 +444,7 @@ fn dress(drawings: &mut Drawings, scale: f32, button: &LabelButton, area: Area, 
     button.set_tooltip_text(Some(&CefString::from(press.tip.as_str())));
 }
 
-fn draw(drawings: &mut Drawings, scale: f32, area: Area, art: &Art) -> Option<Image> {
+fn draw(drawings: &mut Drawings, area: Area, art: &Art) -> Option<Image> {
     let size = (area.w, area.h);
     let plain = |fill| art::Surface {
         width: size.0,
@@ -461,28 +455,26 @@ fn draw(drawings: &mut Drawings, scale: f32, area: Area, art: &Art) -> Option<Im
     };
     drawings
         .entry(format!("{art:?} {size:?}"))
-        .or_insert_with(|| {
-            art::at_scale(scale, || match art {
-                Art::Icon(icon, size, color) => plain(0).with(Glyph::Icon(*icon), *size, *color),
-                Art::Badge(letter, color) => {
-                    let letter = text_mask::letter(letter, 11)?;
-                    plain(*color).with(Glyph::Letter(&letter), letter.size(), 0xffffffff)
-                }
-                Art::Letter(letter, size, color) => {
-                    let letter = text_mask::letter(letter, *size)?;
-                    plain(0).with(Glyph::Letter(&letter), letter.size(), *color)
-                }
-                Art::Discs(discs) => art::discs(size, discs),
-                Art::Corner {
-                    right,
-                    bottom,
-                    fill,
-                    edge,
-                } => art::popup_corner(size.0, *right, *bottom, *fill, *edge),
-                Art::Cut(radius, ground) => art::tint(size, *radius, 0, Some(*ground)),
-                Art::Blocks(blocks) => art::blocks(size, blocks),
-                Art::Logo(dark) => art::logo(*dark),
-            })
+        .or_insert_with(|| match art {
+            Art::Icon(icon, size, color) => plain(0).with(Glyph::Icon(*icon), *size, *color),
+            Art::Badge(letter, color) => {
+                let letter = text_mask::letter(letter, 11)?;
+                plain(*color).with(Glyph::Letter(&letter), letter.size(), 0xffffffff)
+            }
+            Art::Letter(letter, size, color) => {
+                let letter = text_mask::letter(letter, *size)?;
+                plain(0).with(Glyph::Letter(&letter), letter.size(), *color)
+            }
+            Art::Discs(discs) => art::discs(size, discs),
+            Art::Corner {
+                right,
+                bottom,
+                fill,
+                edge,
+            } => art::popup_corner(size.0, *right, *bottom, *fill, *edge),
+            Art::Cut(radius, ground) => art::tint(size, *radius, 0, Some(*ground)),
+            Art::Blocks(blocks) => art::blocks(size, blocks),
+            Art::Logo(dark) => art::logo(*dark),
         })
         .clone()
 }

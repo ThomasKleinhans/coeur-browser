@@ -20,3 +20,7 @@ windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Graph
 [features]
 tab-smoke = []
 resource-bench = []
+
+[profile.release]
+lto = "fat"
+codegen-units = 1

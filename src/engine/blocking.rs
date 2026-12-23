@@ -8,7 +8,7 @@ use adblock::{
 };
 use std::{
     collections::{HashMap, HashSet},
-    sync::{OnceLock, RwLock},
+    sync::RwLock,
 };
 
 const LISTS: [&str; 2] = [
@@ -16,10 +16,18 @@ const LISTS: [&str; 2] = [
     include_str!("../../assets/filters/easyprivacy.txt"),
 ];
 
-static RULES: OnceLock<Engine> = OnceLock::new();
+/// Written when blocking is switched, read on the IO thread. The rules take
+/// memory only while they are in use.
+static RULES: RwLock<Rules> = RwLock::new(Rules::Absent);
 /// Written on the CEF UI thread, read on the IO thread. Locks are held for a
 /// lookup only and never while calling CEF.
 static STATE: RwLock<Option<State>> = RwLock::new(None);
+
+enum Rules {
+    Absent,
+    Loading,
+    Ready(Engine),
+}
 
 #[derive(Default)]
 struct State {
@@ -49,8 +57,22 @@ fn rules(lists: &[&str]) -> Engine {
 /// Parses the lists away from the UI. Requests pass until it is done, which
 /// takes about a tenth of a second while CEF itself starts.
 pub fn load_rules() {
+    let mut slot = RULES.write().unwrap_or_else(|e| e.into_inner());
+    if !matches!(*slot, Rules::Absent) {
+        return;
+    }
+    *slot = Rules::Loading;
+    drop(slot);
     std::thread::spawn(|| {
-        RULES.get_or_init(|| rules(&LISTS));
+        let ready = rules(&LISTS);
+        let mut slot = RULES.write().unwrap_or_else(|e| e.into_inner());
+        // Blocking may have been turned off in the meantime.
+        let state = STATE.read().unwrap_or_else(|e| e.into_inner());
+        *slot = if state.as_ref().is_some_and(|s| s.off) {
+            Rules::Absent
+        } else {
+            Rules::Ready(ready)
+        };
     });
 }
 
@@ -68,6 +90,21 @@ pub fn set_blocking(off: bool, allowed: &[String]) {
             page.allowed = is_allowed(&state.allowed, &page.url);
         }
     });
+    if off {
+        let mut slot = RULES.write().unwrap_or_else(|e| e.into_inner());
+        // Rules that are still loading are dropped when they are ready.
+        if matches!(*slot, Rules::Ready(_)) {
+            *slot = Rules::Absent;
+        }
+    } else {
+        load_rules();
+    }
+}
+
+/// False while the rules are being read, when requests still pass.
+pub fn rules_ready() -> bool {
+    let rules = RULES.read().unwrap_or_else(|e| e.into_inner());
+    !matches!(*rules, Rules::Loading)
 }
 
 pub fn blocked_count(id: Id) -> u32 {
@@ -134,9 +171,6 @@ fn unwanted(rules: &Engine, url: &str, page: &str, kind: &str) -> bool {
 
 /// Whether a request of this tab is blocked, which also counts it. IO thread.
 pub(crate) fn refuses(id: Id, request: &Request) -> bool {
-    let Some(rules) = RULES.get() else {
-        return false;
-    };
     let Some(kind) = kind(request.resource_type()) else {
         return false;
     };
@@ -148,7 +182,10 @@ pub(crate) fn refuses(id: Id, request: &Request) -> bool {
             .map(|page| page.url.clone())
     };
     let url = CefString::from(&request.url()).to_string();
-    let blocked = page.is_some_and(|page| unwanted(rules, &url, &page, kind));
+    let blocked = page.is_some_and(|page| {
+        let rules = RULES.read().unwrap_or_else(|e| e.into_inner());
+        matches!(&*rules, Rules::Ready(rules) if unwanted(rules, &url, &page, kind))
+    });
     if blocked {
         with_state(|state| {
             if let Some(page) = state.pages.get_mut(&id) {
