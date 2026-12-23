@@ -10,7 +10,7 @@
 A Windows 11 x86-64 browser prototype built with Rust and Chromium Embedded Framework (CEF). It aims for low memory and CPU use, with a native shell for tabs, workspaces, automatic tab sleep and resource use. See the [changelog](CHANGELOG.md), [tab architecture decision](docs/adr/0002-tabs.md), and [automatic sleep decision](docs/adr/0014-automatic-sleep.md).
 
 > [!WARNING]
-> **Coeur is missing recent Chrome security fixes, several of them critical.** Version 0.1.1 and earlier use Chromium 158.0.8127.108 or older, without the fixes Chrome published in December 2026. No stable CEF build, the engine Coeur is based on, has all of them yet. Until Coeur updates its engine, visit only sites you trust and do not use it for banking, email or other sensitive accounts.
+> **Coeur is missing recent Chrome security fixes, several of them critical.** Version 0.2.0 and earlier use Chromium 158.0.8127.108 or older, without the fixes Chrome published in December 2026. No stable CEF build, the engine Coeur is based on, has all of them yet. Until Coeur updates its engine, visit only sites you trust and do not use it for banking, email or other sensitive accounts.
 
 This is an experimental, unsigned alpha. See the [security review and remaining risks](docs/adr/0015-distribution.md).
 

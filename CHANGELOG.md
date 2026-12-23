@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.2.0
+
+**Security warning:** the engine is still Chromium 158.0.8127.108, without the security fixes Chrome published in December 2026, several of them critical. No stable CEF build has all of them yet. Visit only sites you trust and do not use Coeur for banking, email or other sensitive accounts. This also applies to the pages an AI assistant opens.
 
 - AI assistants such as Claude and ChatGPT can use Coeur directly: open and read pages, click, write, and take pictures, without a window or an extension. **Settings > AI assistants** has the switch, off by default, and the setup to copy for each of them. They have a profile of their own and never see your tabs or the sites where you are signed in. Coeur asks you before it signs in, pays, sends, deletes or downloads something, and an icon near the clock stops everything at once. While the access is off, nothing runs and no port is open.
 - Coeur works better with screen readers such as Narrator and NVDA. Panels, questions, messages, search results in the page and suggestions are announced when they appear. Buttons that had the same name now say what they act on, for example **Close** followed by the title of the tab.
