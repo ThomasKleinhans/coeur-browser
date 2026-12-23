@@ -81,6 +81,15 @@ impl Policy {
         }
     }
 
+    /// Whether the memory or the number of loaded tabs is over its limit.
+    pub fn exceeded(&self, live: usize, private_mib: Option<u64>) -> bool {
+        self.over_budget(private_mib) || (self.max_live > 0 && live > self.max_live)
+    }
+
+    fn over_budget(&self, private_mib: Option<u64>) -> bool {
+        self.budget_mib > 0 && private_mib.is_some_and(|m| m > self.budget_mib)
+    }
+
     /// Include every live view in `pages`. Pass None for stale or incomplete
     /// group measurements. Zero disables each individual pressure trigger.
     /// Retire at most one view, then re-evaluate after closure and a new sample.
@@ -96,7 +105,7 @@ impl Policy {
                     && page.resident >= self.cooldown
             })
             .max_by_key(|page| page.idle)?;
-        let reason = if self.budget_mib > 0 && private_mib.is_some_and(|m| m > self.budget_mib) {
+        let reason = if self.over_budget(private_mib) {
             Reason::Budget
         } else if self.max_live > 0 && pages.len() > self.max_live {
             Reason::Count
@@ -147,6 +156,24 @@ mod tests {
             policy().candidate(&pages, Some(513)),
             Some((2, Reason::Budget))
         );
+    }
+
+    #[test]
+    fn limits_are_exceeded_even_when_no_tab_can_sleep() {
+        let policy = Policy {
+            max_live: 2,
+            ..policy()
+        };
+        assert!(!policy.exceeded(2, None));
+        assert!(policy.exceeded(3, None));
+        assert!(!policy.exceeded(1, Some(512)));
+        assert!(policy.exceeded(1, Some(513)));
+        let off = Policy {
+            budget_mib: 0,
+            max_live: 0,
+            ..policy
+        };
+        assert!(!off.exceeded(99, Some(u64::MAX)));
     }
 
     #[test]

@@ -18,7 +18,7 @@ The pure Rust policy picks the least recently active eligible tab. It records a 
 
 ## Measurement
 
-The browser process owns one worker that samples at approximately two-second intervals. Windows process snapshots supply the descendant graph. Process handles and creation times help distinguish PID reuse and allow CPU accounting for observed descendants after exit. The UI reads the latest sample without waiting. An incomplete or stale reading is not shown as a complete measurement or used as a memory trigger.
+The browser process owns one worker that samples every two seconds while the figures are on screen, and less often otherwise, see [0019](0019-resting-cost.md). Windows process snapshots supply the descendant graph. Process handles and creation times help distinguish PID reuse and allow CPU accounting for observed descendants after exit. The UI reads the latest sample without waiting. An incomplete or stale reading is not shown as a complete measurement or used as a memory trigger.
 
 The native resource row shows aggregate private committed memory for the browser and observed descendants. Private commit can include nonresident memory. CPU measures user plus kernel time across the tree per elapsed interval and can exceed 100% when several cores are in use. Neither counter assigns shared renderer, GPU, or utility costs to a tab. Processes that start and exit between snapshots can be missed. Dedicated GPU memory is outside these counters.
 

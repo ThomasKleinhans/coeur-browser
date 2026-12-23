@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- Coeur uses less memory. Compared with 0.2.0 at rest, one tab takes 88 MB instead of 101, and 50 tabs with 35 asleep take 403 MB instead of 430. Graphics memory drops from 55 to 34 MB and from 127 to 80 MB. Pages themselves need as much as before.
+- When you have not used Coeur for 30 seconds, it gives back the memory it only kept to go faster, most of it on the graphics card. Your pages stay as they are.
+- Coeur does less in the background: it measures its memory and processor use often only while you look at the figures, and it updates its window once when a page changes several things.
+- Two processes that served no feature of Coeur no longer start.
+- Turning off the blocking of ads and trackers now also frees the memory of its rules, about 5 MB.
+- The installed program takes about 50 MB less disk space and the download about 13 MB less, without the language files that Coeur never used.
+
 ## 0.2.0
 
 **Security warning:** the engine is still Chromium 158.0.8127.108, without the security fixes Chrome published in December 2026, several of them critical. No stable CEF build has all of them yet. Visit only sites you trust and do not use Coeur for banking, email or other sensitive accounts. This also applies to the pages an AI assistant opens.

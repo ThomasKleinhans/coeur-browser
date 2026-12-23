@@ -55,6 +55,8 @@ pub(super) struct Manager {
     shown: bool,
     /// The last tick put a tab to sleep, and there may be more to do.
     working: bool,
+    /// More tabs are loaded, or more memory is used, than the limits allow.
+    over: bool,
     /// When the browser was last used, until its caches are released.
     used: Option<Instant>,
     /// What the settings say about the last tab put to sleep.
@@ -78,6 +80,7 @@ impl Manager {
             turn: 0,
             shown: false,
             working: false,
+            over: false,
             used: None,
             last: None,
             last_close: None,
@@ -106,7 +109,9 @@ wrap_task! {
                     shell.resource_tick();
                     shell.update_tick();
                     shell.release_caches();
-                    let fast = shell.resources.shown || shell.resources.working;
+                    shell.pace();
+                    let r = &shell.resources;
+                    let fast = r.shown || r.working || r.over;
                     shell.tick_in(if fast { FAST_TICK } else { TICK });
                 }
             });
@@ -145,15 +150,15 @@ impl Shell {
         let shown = self.shows_usage();
         let limited =
             !self.session.sleep_off && self.resources.policy.budget_mib > 0 && self.live.len() > 1;
-        self.resources
-            .monitor
-            .every(if shown || cfg!(feature = "tab-smoke") {
+        self.resources.monitor.every(
+            if shown || self.resources.over || cfg!(feature = "tab-smoke") {
                 monitor::SHOWN
             } else if limited {
                 monitor::LIMITED
             } else {
                 monitor::RESTING
-            });
+            },
+        );
         let shown = shown || self.shows_assistants();
         if shown && !self.resources.shown {
             self.tick_in(FIRST_TICK);
@@ -356,6 +361,7 @@ impl Shell {
             self.paint();
         }
         self.resources.working = !self.resources.pending.is_empty();
+        self.resources.over &= !self.session.sleep_off;
         let r = &self.resources;
         if self.session.sleep_off || !r.pending.is_empty() || !self.retiring.is_empty() {
             return;
@@ -368,6 +374,7 @@ impl Shell {
             .latest()
             .filter(|(at, s)| s.complete && r.last_close.is_none_or(|closed| *at > closed + ENDING))
             .map(|(_, s)| s.private_bytes >> 20);
+        let over = r.policy.exceeded(self.live.len(), memory);
         let pages: Vec<_> = self
             .session
             .tabs
@@ -389,7 +396,10 @@ impl Shell {
                 })
             })
             .collect();
-        if let Some((id, reason)) = r.policy.candidate(&pages, memory) {
+        let candidate = r.policy.candidate(&pages, memory);
+        // Without a new measurement, memory may still be over its limit.
+        self.resources.over = over || (memory.is_none() && self.resources.over);
+        if let Some((id, reason)) = candidate {
             self.resources.working = true;
             self.begin_sleep(
                 id,
