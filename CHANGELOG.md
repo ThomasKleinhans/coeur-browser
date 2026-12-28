@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.4.0
 
 **Security warning:** the engine is still Chromium 158.0.8127.108, without the security fixes Chrome published in December 2026, several of them critical. No stable CEF build has all of them yet. Visit only sites you trust and do not use Coeur for banking, email or other sensitive accounts. Try the password module with a test account, not with your real passwords.
 
