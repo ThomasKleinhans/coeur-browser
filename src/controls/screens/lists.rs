@@ -64,7 +64,7 @@ fn from_hit(hit: Hit, session: &Session, palette: bool) -> Found {
 }
 
 fn actions(session: &Session) -> Vec<(&'static str, Command)> {
-    vec![
+    let mut actions = vec![
         ("New private tab", Command::NewPrivate),
         ("New workspace", Command::Show(Popup::NewSpace)),
         (
@@ -90,7 +90,15 @@ fn actions(session: &Session) -> Vec<(&'static str, Command)> {
         ("Print", Command::Print),
         ("Find in page", Command::Find),
         ("Erase browsing data", Command::Show(Popup::Erase)),
-    ]
+    ];
+    if session.passwords.on() {
+        actions.extend([
+            ("Passwords", Command::OpenPage(Page::Passwords)),
+            ("Fill in the password", Command::Vault(VaultAct::Fill(None))),
+            ("Lock the passwords", Command::Vault(VaultAct::Lock)),
+        ]);
+    }
+    actions
 }
 
 /// What the open panel offers for the typed text. The shell runs the same
@@ -172,6 +180,8 @@ pub(in super::super) fn address(
             select: true,
             fill: look.ground,
             large: false,
+            hidden: false,
+            fresh: 0,
         },
     );
     let mut y = 38;
@@ -212,6 +222,8 @@ pub(in super::super) fn palette(
             select: true,
             fill: look.field,
             large: true,
+            hidden: false,
+            fresh: 0,
         },
     );
     let mut list = scene.inner();

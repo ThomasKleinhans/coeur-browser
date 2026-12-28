@@ -258,6 +258,8 @@ pub(in super::super) fn find_bar(search: &Search, look: Look, measure: Measure) 
             select: true,
             fill: look.ground,
             large: false,
+            hidden: false,
+            fresh: 0,
         },
     );
     scene.aligned(

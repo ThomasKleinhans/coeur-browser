@@ -5,19 +5,9 @@ use std::{
     env, fs, io,
     path::{Path, PathBuf},
 };
-use windows_sys::Win32::{
-    Foundation::{GlobalFree, HWND},
-    Security::Cryptography::{BCRYPT_USE_SYSTEM_PREFERRED_RNG, BCryptGenRandom},
-    System::{
-        DataExchange::{
-            CloseClipboard, EmptyClipboard, OpenClipboard, RegisterClipboardFormatW,
-            SetClipboardData,
-        },
-        Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalUnlock},
-    },
+use windows_sys::Win32::Security::Cryptography::{
+    BCRYPT_USE_SYSTEM_PREFERRED_RNG, BCryptGenRandom,
 };
-
-use windows_sys::core::w;
 
 const FILE: &str = "assistants.dat";
 pub const KEY: &str = "COEUR_ASSISTANT_KEY";
@@ -81,11 +71,11 @@ pub fn check() -> Result<(), &'static str> {
     let given = env::var(KEY).unwrap_or_default();
     match crate::profile_path().and_then(|root| read(&root)) {
         None => Err(
-            "Access for AI assistants is off in Coeur. The user can turn it on in Settings > AI assistants.",
+            "Access for AI assistants is off in Coeur. The user can turn it on in Settings > Modules.",
         ),
         Some(key) if same(&key, &given) => Ok(()),
         Some(_) => Err(
-            "Coeur refused the key of this assistant. The user has to copy the setup again from Settings > AI assistants.",
+            "Coeur refused the key of this assistant. The user has to copy the setup again from Settings > Modules > AI assistants.",
         ),
     }
 }
@@ -128,45 +118,6 @@ fn text(setup: Setup, program: &str, key: &str) -> String {
             json(program),
             super::FRONT
         ),
-    }
-}
-
-/// Replaces the content of the clipboard.
-pub fn copy(owner: HWND, text: &str) -> bool {
-    const CF_UNICODETEXT: u32 = 13;
-    let text = super::wide(text);
-    // SAFETY: The movable block has the size of the text and is written once
-    // while locked. Windows owns it after SetClipboardData succeeds, and it is
-    // freed here otherwise. The clipboard is closed on every path that opened it.
-    unsafe {
-        if OpenClipboard(owner) == 0 {
-            return false;
-        }
-        let block = GlobalAlloc(GMEM_MOVEABLE, size_of_val(text.as_slice()));
-        let place = if block.is_null() {
-            std::ptr::null_mut()
-        } else {
-            GlobalLock(block)
-        };
-        let mut copied = false;
-        if !place.is_null() {
-            std::ptr::copy_nonoverlapping(text.as_ptr(), place.cast(), text.len());
-            GlobalUnlock(block);
-            copied = EmptyClipboard() != 0 && !SetClipboardData(CF_UNICODETEXT, block).is_null();
-            // The key stays out of the history of the clipboard.
-            let private = w!("ExcludeClipboardContentFromMonitorProcessing");
-            let mark = GlobalAlloc(GMEM_MOVEABLE, 4);
-            if !mark.is_null()
-                && SetClipboardData(RegisterClipboardFormatW(private), mark).is_null()
-            {
-                GlobalFree(mark);
-            }
-        }
-        if !copied && !block.is_null() {
-            GlobalFree(block);
-        }
-        CloseClipboard();
-        copied
     }
 }
 

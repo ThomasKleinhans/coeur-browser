@@ -6,6 +6,7 @@ fn page_name(page: Page) -> &'static str {
     match page {
         Page::Favourites => "Favourites",
         Page::History => "History",
+        Page::Passwords => "Passwords",
         Page::Settings(_) => "Settings",
     }
 }

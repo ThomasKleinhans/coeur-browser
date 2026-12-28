@@ -14,6 +14,12 @@ pub enum Popup {
     Erase,
     Import,
     Quit,
+    /// Logins for the page.
+    Passwords,
+    /// The master password again, for one item.
+    Confirm,
+    SignOut,
+    RemovePasswords,
 }
 
 /// A page drawn by the browser itself, without a renderer.
@@ -21,6 +27,7 @@ pub enum Popup {
 pub enum Page {
     Favourites,
     History,
+    Passwords,
     Settings(Section),
 }
 
@@ -31,8 +38,12 @@ pub enum Section {
     Appearance,
     Privacy,
     Memory,
-    Assistants,
+    Modules,
     Shortcuts,
+    /// The settings of each module open from its line in `Modules`.
+    Ads,
+    Assistants,
+    Passwords,
 }
 
 impl Section {
@@ -41,9 +52,17 @@ impl Section {
         Self::Appearance,
         Self::Privacy,
         Self::Memory,
-        Self::Assistants,
+        Self::Modules,
         Self::Shortcuts,
     ];
+
+    /// The entry of the list that leads to this section.
+    pub fn parent(self) -> Self {
+        match self {
+            Self::Ads | Self::Assistants | Self::Passwords => Self::Modules,
+            other => other,
+        }
+    }
 
     pub fn name(self) -> &'static str {
         match self {
@@ -51,8 +70,11 @@ impl Section {
             Self::Appearance => "Appearance",
             Self::Privacy => "Privacy",
             Self::Memory => "Sleep and memory",
-            Self::Assistants => "AI assistants",
+            Self::Modules => "Modules",
             Self::Shortcuts => "Shortcuts",
+            Self::Ads => "Ad blocker",
+            Self::Assistants => "AI assistants",
+            Self::Passwords => "Passwords",
         }
     }
 }
@@ -67,6 +89,33 @@ pub enum Field {
     Favourites,
     History,
     SearchUrl,
+    Vault(VaultField),
+}
+
+/// Fields of the password module.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum VaultField {
+    Server,
+    Email,
+    /// These three report nothing while they are typed. They are read when used.
+    Master,
+    Code,
+    Password,
+    Filter,
+    Name,
+    User,
+    Site,
+    Notes,
+}
+
+impl Field {
+    /// Never leaves its view before it is used.
+    pub fn secret(self) -> bool {
+        matches!(
+            self,
+            Self::Vault(VaultField::Master | VaultField::Code | VaultField::Password)
+        )
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -84,6 +133,8 @@ pub enum Choice {
     Memory,
     Loaded,
     Permission(Permission),
+    /// When the vault locks.
+    Lock,
 }
 
 /// What can be done to one tab, selected or not.

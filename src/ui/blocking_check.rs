@@ -52,9 +52,9 @@ fn tick(shell: &mut Shell, phase: u32) {
         1 if ready && blocked >= 3 => (vec![ToggleAds], 2, 1500),
         2 if ready && blocked == 0 => (vec![page("site-allowed")], 3, 1500),
         3 if ready && blocked == 0 => (vec![Go(format!("{other}/page?other-site"))], 4, 1500),
-        4 if ready && blocked >= 3 => (vec![ToggleBlocking], 5, 1500),
+        4 if ready && blocked >= 3 => (vec![ToggleModule(core::Module::Ads)], 5, 1500),
         5 if ready && blocked == 0 => (vec![Go(format!("{other}/page?all-off"))], 6, 1500),
-        6 if ready && blocked == 0 => (vec![ToggleBlocking], 7, 1500),
+        6 if ready && blocked == 0 => (vec![ToggleModule(core::Module::Ads)], 7, 1500),
         // The rules come back before the page does. An address the user opens is
         // never blocked.
         7 if ready && blocked >= 3 => (vec![Go(format!("{other}/ad_header.js?opened"))], 8, 1500),

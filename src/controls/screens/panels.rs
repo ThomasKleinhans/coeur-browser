@@ -55,6 +55,14 @@ pub(in super::super) fn menu(status: &Status, look: Look, measure: Measure) -> S
         "History",
         Command::OpenPage(Page::History),
     );
+    if status.vault.is_some() {
+        known(
+            &mut scene,
+            &mut y,
+            "Passwords",
+            Command::OpenPage(Page::Passwords),
+        );
+    }
     known(
         &mut scene,
         &mut y,
@@ -143,32 +151,33 @@ pub(in super::super) fn site_panel(status: &Status, look: Look, measure: Measure
     };
     scene.text(area(16, 38, W - 32, 20), kind, Font::Body, muted);
     let mut y = 72;
-    scene.rule(16, y, W - 32);
-    let allowed = session.ads_allowed_on(&tab.url);
-    let text = match (session.blocking_off, allowed, status.blocked) {
-        (true, ..) => "Off for every site in the settings".to_owned(),
-        (_, true, _) => "Allowed on this site".to_owned(),
-        (.., 1) => "1 request blocked on this page".to_owned(),
-        (.., n) => format!("{n} requests blocked on this page"),
-    };
-    scene.text(
-        area(16, y + 12, W - 90, 20),
-        "Block ads and trackers",
-        Font::Medium,
-        look.ink,
-    );
-    scene.text(area(16, y + 32, W - 90, 18), text, Font::Small, muted);
-    // A private visit leaves no record, and this choice would be one.
-    if !session.blocking_off && !tab.private {
-        scene.switch(
-            W - 54,
-            y + 20,
-            !allowed,
-            "Block ads and trackers on this site",
-            Command::ToggleAds,
+    if !session.blocking_off {
+        scene.rule(16, y, W - 32);
+        let allowed = session.ads_allowed_on(&tab.url);
+        let text = match (allowed, status.blocked) {
+            (true, _) => "Allowed on this site".to_owned(),
+            (_, 1) => "1 request blocked on this page".to_owned(),
+            (_, n) => format!("{n} requests blocked on this page"),
+        };
+        scene.text(
+            area(16, y + 12, W - 90, 20),
+            "Block ads and trackers",
+            Font::Medium,
+            look.ink,
         );
+        scene.text(area(16, y + 32, W - 90, 18), text, Font::Small, muted);
+        // A private visit leaves no record, and this choice would be one.
+        if !tab.private {
+            scene.switch(
+                W - 54,
+                y + 20,
+                !allowed,
+                "Block ads and trackers on this site",
+                Command::ToggleAds,
+            );
+        }
+        y += 62;
     }
-    y += 62;
     scene.rule(16, y, W - 32);
     if tab.private {
         y += 12;
@@ -365,6 +374,8 @@ pub(in super::super) fn workspace(
             select: true,
             fill: look.field,
             large: false,
+            hidden: false,
+            fresh: 0,
         },
     );
     scene.text(area(16, 126, W - 32, 18), "Colour", Font::Small, look.muted);

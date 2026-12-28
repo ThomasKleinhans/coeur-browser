@@ -1,7 +1,10 @@
 //! Compiled only for the loopback integration build. Shows every view with
 //! made-up data. `qa/scenes.py` captures each one. The window title names it.
 use super::*;
-use crate::core::{Field, Key, Page, Permission, Section, Theme};
+use crate::{
+    core::{Added, Field, Key, Module, Page, Permission, Section, Theme},
+    vault::{Desk, Offer, Proof, Stage, View, samples},
+};
 
 wrap_task! {
     struct Step { index: usize }
@@ -133,18 +136,89 @@ fn scene(index: usize, start: &str) -> Option<(&'static str, Vec<Command>)> {
             "assistants",
             vec![
                 OpenPage(Page::Settings(Section::Assistants)),
-                ToggleAssistants,
+                ToggleModule(Module::Assistants),
             ],
         ),
         31 => ("closed-page", vec![ClosePage]),
         32 => ("focus-address", vec![NextArea(true)]),
         33 => ("focus-tabs", vec![NextArea(true)]),
         34 => ("focus-page", vec![NextArea(false), NextArea(false)]),
+        35 => ("modules", page(Section::Modules)),
+        36 => ("ad-blocker", page(Section::Ads)),
+        // The vault is made up in `show`.
+        37 => ("passwords-settings", page(Section::Passwords)),
+        38..=45 => {
+            let name = [
+                "passwords-sign-in",
+                "passwords-code",
+                "passwords-locked",
+                "passwords-list",
+                "passwords-item",
+                "passwords-edit",
+                "passwords-share",
+                "passwords-remove",
+            ][index - 38];
+            (name, vec![])
+        }
+        46 => ("passwords-panel", vec![ClosePage, Show(Popup::Passwords)]),
+        47 => ("passwords-unlock", vec![ClosePage, Show(Popup::Passwords)]),
+        48 => ("passwords-offer", vec![ClosePage]),
         _ => return None,
     })
 }
 
-const COUNT: usize = 35;
+/// The password module with a made-up vault, or without one.
+fn pretend(shell: &mut Shell, index: usize) {
+    let on = index >= 37;
+    let passwords = &mut shell.session.passwords;
+    passwords.added = if on { Added::On } else { Added::No };
+    if !on {
+        shell.desk = None;
+        return;
+    }
+    passwords.account = "jo@example.com, bitwarden.com".into();
+    passwords.never = vec!["https://bank.example".into()];
+    let mut desk = Desk::new(!matches!(index, 38 | 39));
+    if index == 39 {
+        desk.proof = Some(Proof::Authenticator);
+        let proofs = vec![Proof::Authenticator, Proof::Email];
+        if let Some(waiting) = samples::waiting(proofs) {
+            desk.stage = Stage::Code(waiting);
+        }
+    } else if !matches!(index, 38 | 40 | 47)
+        && let Some(vault) = samples::some()
+    {
+        desk.open(Arc::new(vault));
+    }
+    if (38..=45).contains(&index) {
+        shell.open.page = Some(Page::Passwords);
+    }
+    if index == 45 {
+        shell.open.popup = Some(Popup::RemovePasswords);
+    }
+    let id = "item-0".to_owned();
+    match index {
+        42 => desk.show(View::Item(id)),
+        43 => {
+            desk.show(View::Edit(Some(id)));
+            desk.draft.name = crate::vault::Secret::new("Garden shop".into());
+        }
+        44 => desk.show(View::Share(id)),
+        48 => {
+            let offer = Offer {
+                site: "https://shop.example".into(),
+                user: "jo@example.com".into(),
+                password: Default::default(),
+                update: None,
+            };
+            desk.offer = Some((shell.session.active, offer));
+        }
+        _ => {}
+    }
+    shell.desk = Some(desk);
+}
+
+const COUNT: usize = 49;
 
 /// All views, or those listed in COEUR_BROWSER_SCENES.
 fn wanted(index: usize) -> bool {
@@ -192,6 +266,10 @@ fn show(shell: &mut Shell, index: usize) {
     shell.apply(Command::Dismiss);
     shell.open.toast = None;
     shell.updates.pretend(matches!(index % COUNT, 28 | 29));
+    pretend(shell, index % COUNT);
+    if commands.is_empty() {
+        shell.paint();
+    }
     for command in commands {
         shell.apply(command);
     }

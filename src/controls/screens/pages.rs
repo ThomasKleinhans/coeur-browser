@@ -5,16 +5,16 @@ use crate::core::{MAX_TILES, PageRecord, now};
 
 const ROW: i32 = 44;
 /// History or favourites lines shown at first, and added each time.
-const BATCH: usize = 60;
+pub(super) const BATCH: usize = 60;
 
 /// Left edge and width of a centered column.
-fn column(w: i32, widest: i32, margin: i32) -> (i32, i32) {
+pub(super) fn column(w: i32, widest: i32, margin: i32) -> (i32, i32) {
     let width = widest.min(w - 2 * margin);
     ((w - width) / 2, width)
 }
 
 /// Title and search field. Returns where the content starts.
-fn heading(
+pub(super) fn heading(
     scene: &mut Scene,
     (x, w): (i32, i32),
     title: &str,
@@ -40,6 +40,8 @@ fn heading(
             select: false,
             fill: look.field,
             large: false,
+            hidden: false,
+            fresh: 0,
         },
     );
     scene.text(
@@ -51,7 +53,7 @@ fn heading(
     48 + 38 + 24
 }
 
-fn matcher(filter: &str) -> impl Fn(&str, &str) -> bool {
+pub(super) fn matcher(filter: &str) -> impl Fn(&str, &str) -> bool {
     let words: Vec<String> = filter.split_whitespace().map(str::to_lowercase).collect();
     move |title, url| {
         let text = format!("{title} {url}").to_lowercase();

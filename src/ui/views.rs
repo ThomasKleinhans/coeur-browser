@@ -2,7 +2,7 @@
 use super::*;
 use crate::{
     controls::{self, Context, Search, Toast},
-    core::{Choice, Engine, Field, Key, Limits, Page, Section},
+    core::{Choice, Engine, Field, Key, Limits, Page, Passwords, Section, VaultAct},
     policy::Policy,
 };
 
@@ -34,6 +34,7 @@ fn keeps_panel(command: &Command) -> bool {
             | MinimizeWindow
             | MaximizeWindow
             | CloseWindow
+            | Vault(VaultAct::Unlock | VaultAct::Confirm)
     )
 }
 
@@ -80,6 +81,7 @@ impl Shell {
             assistants,
             assistant_active,
             installed: self.updates.installed(),
+            vault: self.desk.as_ref(),
         }
     }
 
@@ -182,6 +184,10 @@ impl Shell {
             }
             Popup::Erase => self.open.erase_all = true,
             Popup::Import => self.open.sources = crate::import::sources(),
+            Popup::Passwords | Popup::Confirm => {
+                let Some(desk) = &mut self.desk else { return };
+                desk.trouble = None;
+            }
             _ => {}
         }
         self.open.popup = Some(popup);
@@ -249,6 +255,10 @@ impl Shell {
                 }
                 self.close_find();
                 self.open.page = Some(page);
+                if page == Page::Passwords {
+                    self.passwords_opened();
+                    self.to_page.set(true);
+                }
             }
             ClosePage => {
                 self.leave_page();
@@ -419,13 +429,12 @@ impl Shell {
                 self.session.ads_allowed.retain(|site| *site != origin);
                 self.blocking_changed();
             }
-            ToggleBlocking => {
-                self.session.blocking_off = !self.session.blocking_off;
-                self.blocking_changed();
-            }
+            ToggleModule(module) => self.toggle_module(module),
+            AddPasswords => self.add_passwords(),
+            RemovePasswords => self.remove_passwords(),
+            Vault(act) => self.vault_act(act),
             ToggleSleep => self.session.sleep_off = !self.session.sleep_off,
             ToggleUpdates => self.session.updates_off = !self.session.updates_off,
-            ToggleAssistants => self.toggle_assistants(),
             CopySetup(setup) => self.copy_setup(setup),
             NewAssistantKey => self.new_assistant_key(),
             StopAssistant => self.stop_assistant(),
@@ -509,7 +518,7 @@ impl Shell {
     }
 
     /// Applies to the current page at once.
-    fn blocking_changed(&mut self) {
+    pub(super) fn blocking_changed(&mut self) {
         engine::set_blocking(self.session.blocking_off, &self.session.ads_allowed);
         self.reload_filtered(self.session.active);
     }
@@ -629,7 +638,7 @@ impl Shell {
         }
     }
 
-    fn close_find(&mut self) {
+    pub(super) fn close_find(&mut self) {
         if self.open.find.take().is_some()
             && let Some(host) = self.host()
         {
@@ -657,6 +666,7 @@ impl Shell {
                 self.open.older = 0;
             }
             Field::SearchUrl => self.session.engine.set_template(&text),
+            Field::Vault(field) => self.vault_typed(field, text),
         }
     }
 
@@ -686,6 +696,10 @@ impl Shell {
                 _ => Command::EditWorkspace,
             },
             Field::Favourites | Field::History | Field::SearchUrl => return,
+            Field::Vault(field) => match self.vault_enter(field) {
+                Some(command) => command,
+                None => return,
+            },
         };
         self.apply(command);
     }
@@ -742,6 +756,11 @@ impl Shell {
             Choice::Idle => limits.idle_minutes = pick(Limits::IDLE, limits.idle_minutes),
             Choice::Memory => limits.memory_gb = pick(Limits::MEMORY, limits.memory_gb),
             Choice::Loaded => limits.loaded = pick(Limits::LOADED, limits.loaded),
+            Choice::Lock => {
+                let minutes = &mut self.session.passwords.lock_minutes;
+                *minutes = pick(Passwords::LOCKS, *minutes);
+                return;
+            }
         }
         self.resources.policy = Policy::new(&self.session.limits);
     }

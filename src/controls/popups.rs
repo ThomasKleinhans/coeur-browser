@@ -68,6 +68,7 @@ pub(super) struct Popups {
     backdrop: Option<(OverlayController, LabelButton)>,
     main: Option<(Popup, Layer)>,
     permission: Option<Layer>,
+    offer: Option<Layer>,
     find: Option<Layer>,
     toast: Option<Layer>,
     /// Last message read to a screen reader.
@@ -89,7 +90,7 @@ impl Popups {
 
     /// The small panels that leave the rest of the window in use.
     pub fn sides(&self) -> impl Iterator<Item = &Surface> {
-        [&self.permission, &self.find, &self.toast]
+        [&self.permission, &self.offer, &self.find, &self.toast]
             .into_iter()
             .flatten()
             .map(|layer| &layer.surface)
@@ -147,6 +148,26 @@ impl Popups {
             (quiet && status.request.is_some()).then(|| {
                 let sheet = with_ruler(ruler, |measure| permission(status, look, measure));
                 if !asked && let Some(words) = speech::words(&sheet) {
+                    speech::say(window, &words);
+                }
+                let place = below(anchors, &sheet);
+                (sheet, place)
+            }),
+        );
+        let offered = self.offer.is_some();
+        let login = status
+            .vault
+            .and_then(|desk| desk.offer.as_ref())
+            .filter(|(tab, _)| *tab == status.session.active)
+            .filter(|_| quiet && status.request.is_none());
+        side(
+            &mut self.offer,
+            window,
+            &look,
+            scale,
+            login.map(|(_, login)| {
+                let sheet = with_ruler(ruler, |measure| offer(login, look, measure));
+                if !offered && let Some(words) = speech::words(&sheet) {
                     speech::say(window, &words);
                 }
                 let place = below(anchors, &sheet);
@@ -318,6 +339,14 @@ fn content(
         Popup::Quit => centered(quit(status, look, measure), 190),
         Popup::Erase => centered(erase(status, look, measure), 130),
         Popup::Import => centered(import(status, look, measure), 130),
+        Popup::Passwords => {
+            let sheet = key_panel(status, look, measure);
+            let place = below(anchors, &sheet);
+            (sheet, place)
+        }
+        Popup::Confirm => centered(confirm(status, look, measure), 130),
+        Popup::SignOut => centered(forget(false, look, measure), 130),
+        Popup::RemovePasswords => centered(forget(true, look, measure), 130),
     }
 }
 

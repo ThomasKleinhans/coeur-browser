@@ -3,6 +3,7 @@
 use super::scene::{Align, Area, Art, Entry, Font, Item, Measure, Press};
 use super::scroll::Scroller;
 use super::*;
+use crate::vault::Secret;
 use std::collections::HashMap;
 
 wrap_button_delegate! {
@@ -45,7 +46,8 @@ wrap_textfield_delegate! {
             1
         }
         fn on_after_user_action(&self, field: Option<&mut Textfield>) {
-            if let Some(field) = field {
+            // A secret stays in its field until it is used.
+            if let Some(field) = field && !self.field.secret() {
                 command(Command::Typed(self.field, field_text(field)));
             }
         }
@@ -243,6 +245,12 @@ impl Surface {
             {
                 fill.set(entry.fill);
                 field.set_background_color(entry.fill);
+                if before.hidden != entry.hidden {
+                    field.set_password_input(i32::from(entry.hidden));
+                }
+                if before.fresh != entry.fresh {
+                    refill(field, &entry.text);
+                }
             }
             (
                 Item::Scroll { .. },
@@ -313,6 +321,37 @@ impl Surface {
                 Node::Scroll(scroll, Box::new(inner))
             }
         })
+    }
+
+    /// Text of a field, which is left empty if it `takes` it.
+    pub fn read(&self, wanted: crate::core::Field, takes: bool) -> Option<Secret> {
+        self.shown
+            .iter()
+            .find_map(|(item, node)| match (item, node) {
+                (Item::Entry(_, entry), Node::Entry(field, _)) if entry.field == wanted => {
+                    let text = Secret::new(field_text(field));
+                    if takes {
+                        refill(field, "");
+                    }
+                    Some(text)
+                }
+                (_, Node::Scroll(_, inner)) => inner.read(wanted, takes),
+                _ => None,
+            })
+    }
+
+    /// Types in a field, for the integration build.
+    #[cfg(feature = "tab-smoke")]
+    pub fn write(&self, wanted: crate::core::Field, text: &str) {
+        for (item, node) in &self.shown {
+            match (item, node) {
+                (Item::Entry(_, entry), Node::Entry(field, _)) if entry.field == wanted => {
+                    refill(field, text);
+                }
+                (_, Node::Scroll(_, inner)) => inner.write(wanted, text),
+                _ => {}
+            }
+        }
     }
 
     /// The button that sends `wanted`, to place a list under it.
@@ -407,8 +446,17 @@ fn text_entry(entry: &Entry, fill: &Rc<Cell<u32>>) -> Option<Textfield> {
     field.set_placeholder_text(Some(&CefString::from(entry.hint)));
     field.set_accessible_name(Some(&CefString::from(entry.hint)));
     field.set_background_color(entry.fill);
+    if entry.hidden {
+        field.set_password_input(1);
+    }
     field.set_text(Some(&CefString::from(entry.text.as_str())));
     Some(field)
+}
+
+/// Undo must not bring back what the field held.
+fn refill(field: &Textfield, text: &str) {
+    field.set_text(Some(&CefString::from(text)));
+    field.clear_edit_history();
 }
 
 fn write(label: &LabelButton, area: Area, text: &str, font: Font, color: u32, align: Align) {

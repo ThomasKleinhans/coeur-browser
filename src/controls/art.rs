@@ -6,7 +6,7 @@ use super::text_mask::Letter;
 use std::cell::Cell;
 
 const SIDE: usize = 96;
-const ICONS: usize = 27;
+const ICONS: usize = 28;
 const MASKS: &[u8; ICONS * SIDE * SIDE] = include_bytes!("../../assets/shell/masks.bin");
 
 /// Order of the SVG files in `assets/shell`, see `tools/render-icons.py`.
@@ -23,6 +23,7 @@ pub(super) enum Icon {
     Folder,
     Forward,
     Globe,
+    Key,
     Lock,
     Mail,
     Menu,

@@ -103,12 +103,17 @@ pub(super) struct Entry {
     pub select: bool,
     pub fill: u32,
     pub large: bool,
+    /// Shows dots.
+    pub hidden: bool,
+    /// Changes when `text` replaces what the field holds.
+    pub fresh: u32,
 }
 
 // What was typed since is not a difference that needs drawing.
 impl PartialEq for Entry {
     fn eq(&self, other: &Self) -> bool {
-        self.field == other.field && self.fill == other.fill
+        (self.field, self.fill, self.hidden, self.fresh)
+            == (other.field, other.fill, other.hidden, other.fresh)
     }
 }
 

@@ -109,6 +109,7 @@ wrap_task! {
                     shell.resource_tick();
                     shell.update_tick();
                     shell.release_caches();
+                    shell.lock_if_idle();
                     shell.pace();
                     let r = &shell.resources;
                     let fast = r.shown || r.working || r.over;

@@ -6,8 +6,11 @@ use std::{
 use cef::*;
 
 use crate::{
-    core::{Choice, Command, Key, Page, Popup, Section, Session, TabAct, Theme, Zoom},
+    core::{
+        Choice, Command, Field, Key, Page, Popup, Section, Session, TabAct, Theme, VaultAct, Zoom,
+    },
     ui::command,
+    vault::Secret,
 };
 mod art;
 mod context;
@@ -177,6 +180,10 @@ pub struct Controls {
     tabs: Tabs,
     favorite: LabelButton,
     favorite_state: Cell<Option<bool>>,
+    /// Of the password module. Hidden while it is off.
+    key: LabelButton,
+    /// Whether there are logins for the page.
+    key_state: Cell<Option<bool>>,
     menu_button: LabelButton,
     divider: LabelButton,
     captions: [LabelButton; 3],
@@ -189,7 +196,7 @@ pub struct Controls {
     sheet: RefCell<Option<Cover>>,
     popups: RefCell<Popups>,
     /// Keys taken from the page while something is open.
-    keys: Cell<(bool, bool)>,
+    keys: Cell<(bool, bool, bool)>,
 }
 
 struct Bars {
@@ -449,6 +456,8 @@ impl Controls {
             32,
             32,
         )?;
+        let key = icon_control("", sends(Command::Show(Popup::Passwords)), 32, 32)?;
+        key.set_visible(0);
         let menu_button = icon_control("Menu", sends(Command::Show(Popup::Menu)), 32, 32)?;
         let divider = image_surface()?;
         bare(&divider, 13, 18);
@@ -468,6 +477,7 @@ impl Controls {
         add_panel(&top, &bars.slots[ADDRESS]);
         let (star, _) = stack(true, edges(0, 0, 0, 4), 0, AxisAlignment::CENTER)?;
         add_button(&star, &favorite);
+        add_button(&star, &key);
         add_panel(&top, &star);
         let space = sized(Rc::new(Cell::new(0)), BAR_HEIGHT)?;
         add_flex(&top, &top_layout, &space);
@@ -520,6 +530,8 @@ impl Controls {
             tabs,
             favorite,
             favorite_state: Cell::new(None),
+            key,
+            key_state: Cell::new(None),
             menu_button,
             divider,
             captions,
@@ -531,7 +543,7 @@ impl Controls {
             loading_shown: Cell::new(None),
             sheet: RefCell::new(None),
             popups: RefCell::default(),
-            keys: Cell::new((false, false)),
+            keys: Cell::default(),
         })
     }
 
@@ -588,6 +600,7 @@ impl Controls {
         }
         self.maximized.set(None);
         self.favorite_state.set(None);
+        self.key_state.set(None);
         self.loading_shown.set(None);
     }
 
@@ -680,6 +693,25 @@ impl Controls {
             label(button, "", name);
             button.set_tooltip_text(Some(&CefString::from(name)));
         }
+
+        let vault = status
+            .vault
+            .filter(|_| page.is_none() && !status.private_start());
+        self.key.set_visible(i32::from(vault.is_some()));
+        if let Some(desk) = vault {
+            let known = desk.count(&session.active().url) > 0;
+            if self.key_state.replace(Some(known)) != Some(known) {
+                let (color, name) = if known {
+                    (colors.star, "Passwords, with a login for this site")
+                } else {
+                    (colors.text, "Passwords")
+                };
+                set_icon(&self.key, Icon::Key, 17.0, (32, 32), 8.0, &colors, color);
+                label(&self.key, "", name);
+                self.key
+                    .set_tooltip_text(Some(&CefString::from("Passwords")));
+            }
+        }
     }
 
     /// Second pass, once the window has its layout: pages of the browser and
@@ -713,15 +745,18 @@ impl Controls {
         let wanted = (
             open.popup.is_some() || open.page.is_some() || open.find.is_some(),
             open.popup.is_some(),
+            status.vault.is_some(),
         );
         let had = self.keys.replace(wanted);
-        for (id, key, on, was) in [
-            (KEY_START, 0x1b, wanted.0, had.0),
-            (KEY_START + 1, 0x26, wanted.1, had.1),
-            (KEY_START + 2, 0x28, wanted.1, had.1),
+        let with = i32::from;
+        for (id, key, held, on, was) in [
+            (KEY_START, 0x1b, false, wanted.0, had.0),
+            (KEY_START + 1, 0x26, false, wanted.1, had.1),
+            (KEY_START + 2, 0x28, false, wanted.1, had.1),
+            (KEY_START + 3, i32::from(b'L'), true, wanted.2, had.2),
         ] {
             if on && !was {
-                window.set_accelerator(id, key, 0, 0, 0, 1);
+                window.set_accelerator(id, key, with(held), with(held), 0, 1);
             } else if was && !on {
                 window.remove_accelerator(id);
             }
@@ -774,6 +809,7 @@ impl Controls {
             with_ruler(&self.ruler, |measure| match kind {
                 CoverKind::Page(Page::Favourites) => screens::favourites(status, w, look, measure),
                 CoverKind::Page(Page::History) => screens::history(status, w, look, measure),
+                CoverKind::Page(Page::Passwords) => screens::passwords(status, w, look, measure),
                 CoverKind::Page(Page::Settings(section)) => {
                     screens::settings(status, section, w, look, measure)
                 }
@@ -796,6 +832,23 @@ impl Controls {
         }
         window.layout();
         changed || added
+    }
+
+    /// Text of a field on screen, which is left empty if it `takes` it.
+    pub fn read(&self, field: Field, takes: bool) -> Option<Secret> {
+        let popups = self.popups.borrow();
+        let panel = popups.surface().and_then(|s| s.read(field, takes));
+        panel.or_else(|| self.sheet.borrow().as_ref()?.surface.read(field, takes))
+    }
+
+    #[cfg(feature = "tab-smoke")]
+    pub fn write(&self, field: Field, text: &str) {
+        if let Some(surface) = self.popups.borrow().surface() {
+            surface.write(field, text);
+        }
+        if let Some(cover) = self.sheet.borrow().as_ref() {
+            cover.surface.write(field, text);
+        }
     }
 
     /// Moves the focus into the page of the browser on screen.
@@ -965,7 +1018,7 @@ impl Controls {
             .navigation
             .iter()
             .flat_map(|n| [&n.toggle, &n.back, &n.forward, &n.load])
-            .chain([&self.favorite, &self.menu_button])
+            .chain([&self.favorite, &self.key, &self.menu_button])
             .chain(&self.captions)
             .filter(|button| button.is_drawn() != 0)
             .map(|button| button.bounds_in_screen());
@@ -1049,7 +1102,8 @@ pub(crate) enum Context {
 }
 
 const ACCELERATOR_START: i32 = 1000;
-/// Escape, Up and Down, registered only while something is open.
+/// Escape, Up and Down, registered only while something is open, then the key
+/// of the password module.
 const KEY_START: i32 = 1100;
 
 struct Shortcut {
@@ -1152,7 +1206,8 @@ pub fn accelerator(id: i32) -> i32 {
         let index = usize::try_from(id.checked_sub(ACCELERATOR_START)?).ok()?;
         SHORTCUTS.get(index).map(|shortcut| (shortcut.command)())
     };
-    let Some(wanted) = key.map(Command::Key).or_else(shortcut) else {
+    let fill = (id == KEY_START + 3).then_some(Command::Vault(VaultAct::Fill(None)));
+    let Some(wanted) = key.map(Command::Key).or(fill).or_else(shortcut) else {
         return 0;
     };
     command(wanted);

@@ -14,7 +14,7 @@ impl Shell {
 
     /// Whether the access is on, and whether an assistant uses it now.
     pub(super) fn assistants(&self) -> (bool, bool) {
-        if !self.shows_assistants() {
+        if !self.shows_assistants() && !self.shows_modules() {
             return (false, false);
         }
         let on = crate::profile_path().is_some_and(|root| assistant::is_on(&root));
@@ -32,17 +32,25 @@ impl Shell {
         } else {
             assistant::turn_on(&root)
         };
-        self.say(match (changed, on) {
-            (Err(_), _) => "This could not be changed. Check access to the profile folder.",
-            (Ok(()), true) => "AI assistants can no longer use Coeur.",
-            (Ok(()), false) => "Now connect an assistant with one of the setups below.",
-        });
+        match (changed, on) {
+            (Err(_), _) => {
+                self.say("This could not be changed. Check access to the profile folder.");
+            }
+            (Ok(()), true) => self.say("AI assistants can no longer use Coeur."),
+            (Ok(()), false) => self.message(
+                "Now connect an assistant.".to_owned(),
+                Some((
+                    "Settings",
+                    Command::OpenPage(Page::Settings(Section::Assistants)),
+                )),
+            ),
+        }
     }
 
     pub(super) fn copy_setup(&mut self, setup: Setup) {
         let text = crate::profile_path().and_then(|root| assistant::setup_text(&root, setup));
         let owner = self.window.window_handle().0.cast();
-        let copied = text.is_some_and(|text| assistant::copy(owner, &text));
+        let copied = text.is_some_and(|text| crate::clipboard::copy(owner, &text));
         self.say(if copied {
             "Copied. The setup holds a secret key: paste it only in the assistant."
         } else {

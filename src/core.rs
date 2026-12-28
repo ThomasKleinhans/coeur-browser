@@ -9,6 +9,7 @@ use url::Url;
 
 mod clock;
 mod downloads;
+mod modules;
 mod permissions;
 mod productivity;
 mod search;
@@ -16,14 +17,15 @@ mod view;
 pub use crate::policy::Limits;
 pub use clock::{Moment, now};
 pub use downloads::{Download, Downloads, Progress, file_name};
+pub use modules::{Added, Module, Passwords, VaultAct};
 pub use permissions::{Answer, Permission, SiteRule, origin, permission_question};
 pub use productivity::{
     Bookmark, MAX_TILES, MAX_WORKSPACES, PageRecord, TINTS, Workspace, clean_label,
 };
 pub use search::{Engine, Hit, HitKind, find, suggest};
 pub use view::{
-    Choice, Failure, FailureKind, Field, Key, Page, Popup, Section, TabAct, Zoom, zoom_level,
-    zoom_percent,
+    Choice, Failure, FailureKind, Field, Key, Page, Popup, Section, TabAct, VaultField, Zoom,
+    zoom_level, zoom_percent,
 };
 
 pub type Id = u64;
@@ -109,10 +111,14 @@ pub enum Command {
     ForgetSite(String),
     ToggleAds,
     BlockAdsAgain(String),
-    ToggleBlocking,
+    /// Turns a module on or off.
+    ToggleModule(Module),
+    AddPasswords,
+    /// Forgets the account on this PC too.
+    RemovePasswords,
+    Vault(VaultAct),
     ToggleSleep,
     ToggleUpdates,
-    ToggleAssistants,
     /// Copies what one assistant needs to start Coeur.
     CopySetup(Setup),
     NewAssistantKey,
@@ -201,6 +207,8 @@ pub struct Session {
     #[serde(default)]
     pub blocking_off: bool,
     #[serde(default)]
+    pub passwords: Passwords,
+    #[serde(default)]
     pub compact: bool,
     #[serde(default)]
     pub engine: Engine,
@@ -240,6 +248,7 @@ impl Session {
             permissions: Vec::new(),
             ads_allowed: Vec::new(),
             blocking_off: false,
+            passwords: Passwords::default(),
             compact: false,
             engine: Engine::default(),
             limits: Default::default(),
@@ -328,6 +337,7 @@ impl Session {
             && self.next_id <= u64::MAX / 2
             && self.valid_productivity()
             && self.valid_permissions()
+            && self.passwords.valid()
             && self.tabs.iter().all(|tab| {
                 tab.id > 0 && tab.id < self.next_id && ids.insert(tab.id)
                     // A private tab has no address before its first page.

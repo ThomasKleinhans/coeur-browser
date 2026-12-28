@@ -106,8 +106,12 @@ wrap_render_process_handler! {
             &self, _browser: Option<&mut Browser>, frame: Option<&mut Frame>,
             source: ProcessId, received: Option<&mut ProcessMessage>,
         ) -> i32 {
-            let (Some(frame), Some((token, leaving))) = (frame, read(received)) else {
-                return 0;
+            let mut received = received;
+            let Some(frame) = frame else { return 0 };
+            let Some((token, leaving)) = read(received.as_deref_mut()) else {
+                let known = source == ProcessId::BROWSER
+                    && received.is_some_and(|message| forms::received(frame, message));
+                return i32::from(known);
             };
             if source == ProcessId::BROWSER {
                 let number = check(frame, leaving != 0).unwrap_or(-1);

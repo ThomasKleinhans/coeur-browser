@@ -18,6 +18,9 @@ mod sleep_check;
 #[cfg(feature = "tab-smoke")]
 mod smoke;
 mod updates;
+mod vault;
+#[cfg(feature = "tab-smoke")]
+mod vault_check;
 mod views;
 mod wake;
 #[cfg(feature = "tab-smoke")]
@@ -35,6 +38,7 @@ use resources::{Activity, Manager, WINDOW_CLOSE};
 use std::{
     cell::{Cell, RefCell},
     collections::{HashMap, HashSet},
+    sync::{Arc, Mutex},
 };
 pub use updates::{install_update, update_news};
 
@@ -59,6 +63,10 @@ enum Message {
     Repaint,
     /// A short message has been shown long enough.
     Expired(u64),
+    /// Result of the work of the password module, and the state it is for.
+    Vault(u64, crate::vault::News),
+    /// A copied password has been in the clipboard long enough.
+    ForgetCopy(u32),
 }
 
 wrap_task! {
@@ -241,6 +249,7 @@ struct Live {
     request: Option<Request>,
     /// Set until Chromium answers a reload asked by the shell.
     reloading: Option<i32>,
+    forms: vault::Forms,
 }
 
 /// A question the page is waiting on.
@@ -285,6 +294,10 @@ struct Shell {
     to_page: Cell<bool>,
     asked_to_sleep: Option<Id>,
     updates: updates::Updates,
+    /// The password module. None while it is off.
+    desk: Option<crate::vault::Desk>,
+    /// State of the clipboard after a password was copied.
+    copied: Option<u32>,
 }
 
 impl Shell {
@@ -341,6 +354,7 @@ impl Shell {
                             restore,
                             request: None,
                             reloading: None,
+                            forms: vault::Forms::default(),
                         },
                     );
                 } else {
@@ -348,6 +362,7 @@ impl Shell {
                 }
             }
         }
+        self.look_soon(id);
         self.arrange();
         self.controls.content.invalidate_layout();
         self.window.layout();
@@ -476,6 +491,14 @@ impl Shell {
         ) {
             self.mark_used();
         }
+        if let Some(desk) = &mut self.desk
+            && matches!(
+                msg,
+                Message::Command(_) | Message::Browser(_, Event::Interaction(_))
+            )
+        {
+            desk.touch();
+        }
         match msg {
             Message::Destroyed => self.destroyed = true,
             Message::Browser(id, Event::Closed) => {
@@ -507,6 +530,17 @@ impl Shell {
                 }
             }
             Message::Expired(message) => self.expire(message),
+            Message::Vault(turn, news) => self.vault_news(turn, news),
+            Message::ForgetCopy(number) => self.copy_expired(number),
+            Message::Browser(id, Event::Form(form)) => self.form_seen(id, form),
+            Message::Browser(
+                id,
+                Event::Login {
+                    url,
+                    name,
+                    password,
+                },
+            ) => self.login_sent(id, url, name, password),
             Message::Startup => {
                 let quiet = engine::set_preferences();
                 self.watch_input();
@@ -652,6 +686,7 @@ impl Shell {
             return;
         }
         EXIT.set(true);
+        self.forget_copy();
         self.updates.leave(!self.session.updates_off);
         self.window.close();
     }
@@ -729,6 +764,7 @@ impl Shell {
             // Nothing shown depends on these.
             Event::Interaction(typed) => {
                 page.activity.typed |= typed;
+                self.look_soon(id);
                 return;
             }
             Event::Audible => {
@@ -739,6 +775,7 @@ impl Shell {
             Event::Document => {
                 page.activity.typed = false;
                 page.activity.sounded = false;
+                page.forms.renew();
                 if id == self.session.active
                     && let Some(search) = &mut self.open.find
                 {
@@ -794,7 +831,10 @@ impl Shell {
                     .take(256)
                     .collect()
             }
-            Event::Address(url) if core::safe_url(&url) => tab.url = url,
+            Event::Address(url) if core::safe_url(&url) => {
+                tab.url = url;
+                self.look_soon(id);
+            }
             Event::Loading(loading, back, forward) => {
                 if loading {
                     page.failure = None;
@@ -807,6 +847,7 @@ impl Shell {
                 }
                 if !loading && page.failure.is_none() {
                     self.session.record_visit(id);
+                    self.look_now(id);
                 }
             }
             Event::Failed(failure) => page.failure = Some(failure),
@@ -867,7 +908,10 @@ pub fn open(session: Session, start: &str) -> bool {
         to_page: Cell::default(),
         asked_to_sleep: None,
         updates: updates::Updates::new(),
+        desk: None,
+        copied: None,
     };
+    shell.set_desk();
     shell.window.show();
     shell.tick_in(resources::TICK);
     SHELL.with_borrow_mut(|slot| *slot = Some(shell));
@@ -883,6 +927,7 @@ pub fn open(session: Session, start: &str) -> bool {
         privacy_check::start();
         blocking_check::start();
         private_check::start();
+        vault_check::start();
         scenes::start();
     }
     #[cfg(feature = "resource-bench")]

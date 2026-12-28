@@ -1,4 +1,5 @@
 mod assistant;
+mod clipboard;
 mod controls;
 mod core;
 mod engine;
@@ -8,6 +9,7 @@ mod policy;
 mod storage;
 mod ui;
 mod update;
+mod vault;
 
 use cef::{CefString, LogSeverity, MainArgs, Settings, sys};
 use std::{env, ffi::c_void, path::PathBuf};
@@ -74,7 +76,6 @@ fn run(args: MainArgs, sandbox: *mut u8) -> i32 {
         return 1;
     };
     storage::erase_pending(&profile);
-    engine::load_rules();
     let settings = Settings {
         no_sandbox: 0,
         command_line_args_disabled: 1,
@@ -98,6 +99,7 @@ fn run(args: MainArgs, sandbox: *mut u8) -> i32 {
     // malformed snapshot must never be overwritten by a fallback session.
     let outcome = run_session(&profile, &url);
     engine::updates::stop();
+    vault::stop();
     cef::shutdown();
     storage::erase_pending(&profile);
     ui::install_update();
@@ -117,6 +119,10 @@ enum Failure {
 
 fn run_session(profile: &std::path::Path, url: &str) -> Result<(), Failure> {
     let mut session = core::Session::load(profile, url).map_err(|_| Failure::Snapshot)?;
+    // The rules are read while the window opens.
+    if !session.blocking_off {
+        engine::load_rules();
+    }
     if session.tabs.is_empty() {
         session.new_tab(url.to_owned());
     }

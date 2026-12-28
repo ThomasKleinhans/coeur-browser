@@ -67,6 +67,7 @@ cargo test --locked --workspace
 | Add to favourites | Ctrl+D |
 | Print | Ctrl+P |
 | Search and commands | Ctrl+K |
+| Passwords, when the module is on | Ctrl+Shift+L |
 | Favourites / History / Downloads | Ctrl+Shift+O / Ctrl+H / Ctrl+J |
 | Show or hide the sidebar | Ctrl+Shift+B |
 | Settings | Ctrl+comma |
@@ -154,11 +155,43 @@ the last private tab closes. They are left out of the history, recently closed
 tabs and the saved session. Downloaded files and favourites stay. Sites and your
 network can still see what you visit. See the [decision and its limits](docs/adr/0011-private-tabs.md).
 
+### Modules
+
+**Settings > Modules** lists the parts of Coeur you can do without: the ad
+blocker, the access for AI assistants and the passwords. A module that is off
+does nothing, uses no memory and shows no buttons. Its settings and data stay for
+the next time. See the [decision](docs/adr/0020-modules.md).
+
+### Passwords
+
+The password module fills in, saves and shares passwords with a
+[Bitwarden](https://bitwarden.com) account, so that you also have them on your
+phone and in other browsers. It works with bitwarden.com, bitwarden.eu or a server
+of your own. Coeur is not made by Bitwarden.
+
+> [!WARNING]
+> Until Coeur updates its engine, try this module with a test account and not with
+> your real passwords.
+
+1. Press **Add** beside **Passwords** in **Settings > Modules**, and sign in.
+2. Open a site. Coeur fills in the form when exactly one login fits. Otherwise,
+   press the key in the top bar, or **Ctrl+Shift+L**, and choose one.
+3. After you sign in with a new password, Coeur offers to save it.
+
+**All passwords**, behind the key, opens the full list: search, add, change,
+generate, copy, share, and move to the bin. To share, create an organization on
+the Bitwarden website and invite the other person, then use **Share…** on an item.
+To move from LastPass or another manager, import its file on the Bitwarden website.
+
+The vault locks after an hour without use, or when Coeur closes. Private tabs are
+never filled in without a click. AI assistants have no access. See the
+[decision and its limits](docs/adr/0021-passwords.md#limits).
+
 ### Ad and tracker blocking
 
 Requests that match EasyList or EasyPrivacy are blocked. The site panel shows how
 many were blocked on the page and can allow ads there, which helps when a site no
-longer works. **Settings > Privacy** turns blocking off everywhere. Both reload
+longer works. **Settings > Modules** turns blocking off everywhere. Both reload
 the page. Ads served by the site itself, and the empty spaces left by blocked ones,
 can remain. The lists come with each version and are never downloaded by the
 browser. See the [decision and its limits](docs/adr/0009-content-blocking.md).
@@ -194,7 +227,7 @@ The policy takes the least recently active eligible tab and closes at most one v
 
 Claude, ChatGPT and other programs that speak the Model Context Protocol can use Coeur by themselves, without a window.
 
-1. Turn on **Settings > AI assistants**. It is off by default, and then nothing runs.
+1. Turn on **AI assistants** in **Settings > Modules**. It is off by default, and then nothing runs.
 2. Press **Copy** beside your assistant and paste the text where the page says. Claude Code, Claude Desktop, the ChatGPT app and Codex are listed. ChatGPT on the web cannot start a program on your PC.
 3. Ask the assistant to use Coeur.
 

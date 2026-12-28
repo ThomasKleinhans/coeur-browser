@@ -8,6 +8,7 @@ use cef::*;
 
 pub(crate) mod blocking;
 mod downloads;
+mod forms;
 mod page_check;
 mod permissions;
 mod quiet;
@@ -16,6 +17,7 @@ use blocking::Filter;
 pub use blocking::{blocked_count, load_rules, rules_ready, set_blocking};
 use downloads::Transfers;
 pub use downloads::cancel_download;
+pub use forms::{Form, fill as fill_login, look as look_for_login};
 pub use page_check::{Verdict, ask_frames, child_app};
 use permissions::Permissions;
 pub use permissions::{answer, forget_site};
@@ -52,6 +54,14 @@ pub enum Event {
         wanted: Vec<Permission>,
     },
     PermissionGone,
+    /// What the page has to sign in with.
+    Form(Form),
+    /// A login the user has just sent, or only its name.
+    Login {
+        url: String,
+        name: String,
+        password: crate::vault::Secret,
+    },
     Crashed,
     Ready,
     Closed,
@@ -78,10 +88,13 @@ wrap_client! {
         fn drag_handler(&self) -> Option<DragHandler> { Some(Dropped::new(self.id)) }
 
         fn on_process_message_received(
-            &self, _browser: Option<&mut Browser>, _frame: Option<&mut Frame>,
+            &self, _browser: Option<&mut Browser>, frame: Option<&mut Frame>,
             source: ProcessId, message: Option<&mut ProcessMessage>,
         ) -> i32 {
-            match page_check::answered(message).filter(|_| source == ProcessId::RENDERER) {
+            let mut message = message;
+            let answer = page_check::answered(message.as_deref_mut())
+                .or_else(|| forms::answered(frame, message));
+            match answer.filter(|_| source == ProcessId::RENDERER) {
                 Some(answer) => {
                     event(self.id, answer);
                     1

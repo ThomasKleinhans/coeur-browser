@@ -1,6 +1,6 @@
 //! Settings: a list of sections and the rows of the selected one.
 use super::*;
-use crate::core::{Choice, Engine, now, valid_search};
+use crate::core::{Added, Choice, Engine, Module, Passwords, now, valid_search};
 use crate::{assistant::Setup, policy::Limits};
 
 const NAV: i32 = 180;
@@ -11,6 +11,8 @@ enum Control {
     Button(&'static str, Kind, Command),
     Switch(bool, Command),
     Select(String, Command),
+    /// A button, when there is something to open, before a switch.
+    Module(Option<(&'static str, Command)>, bool, Command),
 }
 
 struct Rows<'a, 'b> {
@@ -46,6 +48,12 @@ impl Rows<'_, '_> {
             Control::Button(label, kind, _) => self.scene.button_width(label, *kind) + 20,
             Control::Switch(..) => 38 + 20,
             Control::Select(value, _) => self.scene.width(Font::Body, value) + 44 + 20,
+            Control::Module(button, ..) => {
+                let button = button.as_ref().map_or(0, |(label, _)| {
+                    self.scene.button_width(label, Kind::Quiet) + 12
+                });
+                button + 38 + 20
+            }
         };
         let width = self.w - used;
         let lines = self.scene.wrap(Font::Small, detail, width).len() as i32;
@@ -76,6 +84,17 @@ impl Rows<'_, '_> {
                 self.scene
                     .switch(right - 38, self.y + (height - 22) / 2, on, title, command);
             }
+            Control::Module(button, on, command) => {
+                if let Some((label, command)) = button {
+                    let place = (right - used + 20, self.y + (height - 34) / 2, 34);
+                    self.scene.button(place, label, Kind::Quiet, None, command);
+                    if let Some(Item::Press(_, press)) = self.scene.items.last_mut() {
+                        press.name = format!("{label}, {title}");
+                    }
+                }
+                self.scene
+                    .switch(right - 38, self.y + (height - 22) / 2, on, title, command);
+            }
             Control::Select(value, command) => {
                 self.scene
                     .select(right, self.y + (height - 32) / 2, title, &value, command);
@@ -93,9 +112,10 @@ impl Rows<'_, '_> {
 pub(in super::super) fn limit_name(choice: Choice, value: u32) -> String {
     match (choice, value) {
         (Choice::Idle, 0) => "Never".to_owned(),
+        (Choice::Lock, 0) => "When Coeur closes".to_owned(),
         (_, 0) => "No limit".to_owned(),
-        (Choice::Idle, 60) => "1 hour".to_owned(),
-        (Choice::Idle, minutes) => format!("{minutes} minutes"),
+        (Choice::Idle | Choice::Lock, 60) => "1 hour".to_owned(),
+        (Choice::Idle | Choice::Lock, minutes) => format!("{minutes} minutes"),
         (Choice::Memory, size) => format!("{size} GB"),
         (_, count) => format!("{count} tabs"),
     }
@@ -121,6 +141,7 @@ pub(in super::super) fn choices(session: &Session, choice: Choice) -> (Vec<Strin
         Choice::Idle => list(&Limits::IDLE, limits.idle_minutes),
         Choice::Memory => list(&Limits::MEMORY, limits.memory_gb),
         Choice::Loaded => list(&Limits::LOADED, limits.loaded),
+        Choice::Lock => list(&Passwords::LOCKS, session.passwords.lock_minutes),
         Choice::Permission(permission) => {
             let answer = crate::core::origin(&session.active().url)
                 .and_then(|origin| session.permission(&origin, permission));
@@ -156,7 +177,7 @@ pub(in super::super) fn settings(
     );
     let mut y = 94;
     for entry in Section::ALL {
-        let selected = entry == section;
+        let selected = entry == section.parent();
         let line = Line {
             title: entry.name().to_owned(),
             font: if selected { Font::Strong } else { Font::Body },
@@ -179,13 +200,34 @@ pub(in super::super) fn settings(
         y: 53,
         w: content,
     };
+    if section.parent() != section {
+        let look = rows.scene.look;
+        let back = area(rows.x - 10, rows.y - 7, 36, 36);
+        rows.scene.icon_button(
+            back,
+            (Icon::Back, 17.0),
+            look.ink,
+            "Back to the modules",
+            Command::OpenPage(Page::Settings(Section::Modules)),
+        );
+        rows.scene.text(
+            area(rows.x + 34, rows.y, rows.w - 34, 22),
+            section.name(),
+            Font::Dialog,
+            look.ink,
+        );
+        rows.y += 44;
+    }
     match section {
         Section::General => general(&mut rows, status),
         Section::Appearance => appearance(&mut rows, status),
         Section::Privacy => privacy(&mut rows, status),
         Section::Memory => memory(&mut rows, status),
+        Section::Modules => modules(&mut rows, status),
+        Section::Shortcuts => shortcuts(&mut rows, status),
+        Section::Ads => ads(&mut rows, status),
         Section::Assistants => assistants(&mut rows, status),
-        Section::Shortcuts => shortcuts(&mut rows),
+        Section::Passwords => passwords(&mut rows, status),
     }
     let bottom = rows.y.max(y);
     Sheet {
@@ -220,6 +262,8 @@ fn general(rows: &mut Rows, status: &Status) {
                 select: false,
                 fill: look.field,
                 large: false,
+                hidden: false,
+                fresh: 0,
             },
         );
         rows.y += 44;
@@ -455,15 +499,70 @@ fn appearance(rows: &mut Rows, status: &Status) {
     }
 }
 
-fn privacy(rows: &mut Rows, status: &Status) {
+fn modules(rows: &mut Rows, status: &Status) {
     let session = status.session;
-    rows.title("Ads and trackers");
-    rows.row(
-        "Block ads and trackers",
-        "Uses EasyList and EasyPrivacy, included with each version.",
-        Control::Switch(!session.blocking_off, Command::ToggleBlocking),
+    rows.title("Modules");
+    rows.y -= 6;
+    rows.note(
+        "Parts of Coeur that you can do without. A module that is off does nothing and uses no memory. Its settings and data stay for the next time.",
     );
-    for origin in &session.ads_allowed {
+    rows.y += 10;
+    let settings = |module: Module, on: bool| {
+        on.then(|| {
+            (
+                "Settings",
+                Command::OpenPage(Page::Settings(module.section())),
+            )
+        })
+    };
+    let mut line = |module: Module, detail: &str, on: bool| {
+        rows.row(
+            module.name(),
+            detail,
+            Control::Module(settings(module, on), on, Command::ToggleModule(module)),
+        );
+    };
+    line(
+        Module::Ads,
+        "Blocks ads and trackers with EasyList and EasyPrivacy. Uses about 5 MB of memory.",
+        !session.blocking_off,
+    );
+    line(
+        Module::Assistants,
+        "Lets Claude, ChatGPT and others open pages without a window, in a profile of their own. Uses memory only while an assistant works.",
+        status.assistants,
+    );
+    let detail = "Fills in your passwords and saves new ones, with a Bitwarden account. Uses a few MB of memory, only while it is unlocked.";
+    let added = session.passwords.added;
+    if added == Added::No {
+        rows.row(
+            Module::Passwords.name(),
+            detail,
+            Control::Button("Add", Kind::Main, Command::AddPasswords),
+        );
+        return;
+    }
+    let on = added == Added::On;
+    rows.row(
+        Module::Passwords.name(),
+        detail,
+        Control::Module(
+            settings(Module::Passwords, on)
+                .or(Some(("Remove…", Command::Show(Popup::RemovePasswords)))),
+            on,
+            Command::ToggleModule(Module::Passwords),
+        ),
+    );
+}
+
+fn ads(rows: &mut Rows, status: &Status) {
+    rows.title("Sites with ads");
+    if status.session.ads_allowed.is_empty() {
+        rows.note(
+            "Every site is filtered. To allow the ads of one, open it and use the padlock in the address bar.",
+        );
+    }
+    for origin in &status.session.ads_allowed {
         rows.row(
             &origin_name(origin),
             "Ads allowed on this site",
@@ -474,7 +573,81 @@ fn privacy(rows: &mut Rows, status: &Status) {
             ),
         );
     }
+}
+
+fn passwords(rows: &mut Rows, status: &Status) {
+    let choices = &status.session.passwords;
+    let act = |act| Command::Vault(act);
+    rows.title("Account");
+    let signed = !choices.account.is_empty();
+    rows.row(
+        if signed {
+            &choices.account
+        } else {
+            "Not signed in"
+        },
+        "Your passwords stay encrypted on this PC and on the Bitwarden server.",
+        Control::Button(
+            "Open passwords",
+            Kind::Plain,
+            Command::OpenPage(Page::Passwords),
+        ),
+    );
+    if signed {
+        rows.row(
+            "Sign out",
+            "Forgets the account on this PC. Your passwords stay in Bitwarden.",
+            Control::Button("Sign out…", Kind::Plain, Command::Show(Popup::SignOut)),
+        );
+    }
     rows.space();
+    rows.title("Security");
+    rows.row(
+        "Lock after",
+        "Without use of Coeur for this long, your master password is asked again.",
+        Control::Select(
+            limit_name(Choice::Lock, choices.lock_minutes),
+            Command::Choose(Choice::Lock),
+        ),
+    );
+    rows.space();
+    rows.title("On web pages");
+    rows.row(
+        "Fill in sign-in forms",
+        "Only on the exact site of the login. When several fit, use the key in the top bar.",
+        Control::Switch(!choices.fill_off, act(VaultAct::ToggleFill)),
+    );
+    rows.row(
+        "Offer to save passwords",
+        "After you sign in to a site, except in private tabs.",
+        Control::Switch(!choices.offer_off, act(VaultAct::ToggleOffers)),
+    );
+    for origin in &choices.never {
+        rows.row(
+            &origin_name(origin),
+            "Never offered on this site",
+            Control::Button(
+                "Offer again",
+                Kind::Quiet,
+                act(VaultAct::OfferAgain(origin.clone())),
+            ),
+        );
+    }
+    rows.space();
+    rows.title("Module");
+    rows.row(
+        "Remove the module",
+        "Also forgets the account on this PC.",
+        Control::Button(
+            "Remove…",
+            Kind::Plain,
+            Command::Show(Popup::RemovePasswords),
+        ),
+    );
+}
+
+fn privacy(rows: &mut Rows, status: &Status) {
+    let session = status.session;
     rows.title("Site permissions");
     let sites = session.answered_sites();
     if sites.is_empty() {
@@ -570,11 +743,11 @@ fn memory(rows: &mut Rows, status: &Status) {
 fn assistants(rows: &mut Rows, status: &Status) {
     let button = |label, command| Control::Button(label, Kind::Plain, command);
     rows.title("Access");
-    rows.row(
-        "Let AI assistants use Coeur",
-        "Claude, ChatGPT and others can open and use pages, without a window. They get a profile of their own: they never see your tabs, your history or the sites where you are signed in.",
-        Control::Switch(status.assistants, Command::ToggleAssistants),
+    rows.y -= 6;
+    rows.note(
+        "Claude, ChatGPT and others can open and use pages, without a window. They get a profile of their own: they never see your tabs, your history, your passwords or the sites where you are signed in.",
     );
+    rows.y += 10;
     if status.assistant_active {
         rows.row(
             "An assistant has pages open now",
@@ -626,7 +799,7 @@ fn assistants(rows: &mut Rows, status: &Status) {
     );
 }
 
-fn shortcuts(rows: &mut Rows) {
+fn shortcuts(rows: &mut Rows, status: &Status) {
     const GROUPS: [(&str, &[(&str, &str)]); 3] = [
         (
             "Tabs",
@@ -674,7 +847,9 @@ fn shortcuts(rows: &mut Rows) {
             rows.space();
         }
         rows.title(title);
-        for (name, keys) in entries {
+        let more = (title == "Page" && status.vault.is_some())
+            .then_some(&("Fill in the password", "Ctrl+Shift+L"));
+        for (name, keys) in entries.iter().chain(more) {
             rows.scene.rule(rows.x, rows.y, rows.w);
             let first = rows.w / 2;
             rows.scene
@@ -696,6 +871,44 @@ mod tests {
     use super::*;
     use crate::controls::scene::check::{assert_fits, measure, texts};
 
+    fn every() -> impl Iterator<Item = Section> {
+        Section::ALL
+            .into_iter()
+            .chain(Module::ALL.map(Module::section))
+    }
+
+    fn offers(sheet: &Sheet, wanted: &Command) -> bool {
+        sheet
+            .items
+            .iter()
+            .any(|i| matches!(i, Item::Press(_, press) if press.command == *wanted))
+    }
+
+    #[test]
+    fn a_module_shows_its_settings_only_while_it_is_on() {
+        let mut sample = Sample::new();
+        let look = looks()[0].page();
+        let page = |sample: &Sample| {
+            let sheet = settings(&sample.status(), Section::Modules, 1000, look, &measure);
+            assert_fits(&sheet.items, sheet.w, sheet.h);
+            sheet
+        };
+        let open = |section| Command::OpenPage(Page::Settings(section));
+        let sheet = page(&sample);
+        assert!(offers(&sheet, &open(Section::Ads)));
+        assert!(offers(&sheet, &Command::AddPasswords));
+        assert!(!offers(&sheet, &open(Section::Passwords)));
+        sample.session.blocking_off = true;
+        sample.session.passwords.added = Added::Off;
+        let sheet = page(&sample);
+        assert!(offers(&sheet, &Command::ToggleModule(Module::Ads)));
+        assert!(!offers(&sheet, &open(Section::Ads)));
+        assert!(!offers(&sheet, &open(Section::Passwords)));
+        assert!(offers(&sheet, &Command::Show(Popup::RemovePasswords)));
+        sample.session.passwords.added = Added::On;
+        assert!(offers(&page(&sample), &open(Section::Passwords)));
+    }
+
     #[test]
     fn every_section_fits_at_every_width() {
         let mut sample = Sample::new();
@@ -703,7 +916,7 @@ mod tests {
             sample.session.engine = Engine::from_index(index);
             for look in looks() {
                 for w in [600, 900, 1600] {
-                    for section in Section::ALL {
+                    for section in every() {
                         let status = sample.status();
                         let sheet = settings(&status, section, w, look.page(), &measure);
                         assert_fits(&sheet.items, sheet.w, sheet.h);
@@ -761,8 +974,12 @@ mod tests {
     fn privacy_lists_the_choices_made_for_sites() {
         let sample = Sample::new();
         let look = looks()[0].page();
-        let sheet = settings(&sample.status(), Section::Privacy, 1000, look, &measure);
-        let shown = texts(&sheet.items);
+        let shown: Vec<String> = [Section::Privacy, Section::Ads]
+            .into_iter()
+            .flat_map(|section| {
+                texts(&settings(&sample.status(), section, 1000, look, &measure).items)
+            })
+            .collect();
         for text in ["news.example", "meet.example", "Camera allowed"] {
             assert!(shown.contains(&text.to_owned()), "{text}");
         }

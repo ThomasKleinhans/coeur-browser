@@ -200,6 +200,22 @@ come from a file. `--only sending` runs one part, and `--show` prints what the
 assistant receives. The real dialog and the notification near the clock need a
 look by hand.
 
+## Passwords
+
+Build with `tab-smoke` as above, then:
+
+```powershell
+python qa/passwords-check.py --exe $exe
+python qa/passwords-check.py --exe $exe --memory
+```
+
+Requires `cryptography`, and `psutil` for the second command. Runs a local server
+that speaks the protocol of Bitwarden, with a made-up account: sign-in with a code,
+filling in, the site and frame rules, saving, sharing, the bin, the lock, working
+without the server, and the module turned off. It then searches the requests and
+the profile for passwords. `--memory` also measures the browser with the module
+absent, locked and unlocked. Never point it at a real account.
+
 ## Every view
 
 Build with `tab-smoke` as above, then:
@@ -208,7 +224,7 @@ Build with `tab-smoke` as above, then:
 python qa/scenes.py $exe target/scenes
 ```
 
-Requires `pillow`. Captures the 35 views in both themes, with made-up data. Look
+Requires `pillow`. Captures the 49 views in both themes, with made-up data. Look
 at the pictures: the check only fails when a view is missing.
 
 ## Accessibility
@@ -217,7 +233,7 @@ at the pictures: the check only fails when a view is missing.
 python qa/accessibility-check.py --exe $exe
 ```
 
-Build with `tab-smoke` as above. Reads the 35 views through UI Automation, as a
+Build with `tab-smoke` as above. Reads the 49 views through UI Automation, as a
 screen reader does. Checks that every control has a name of its own, that what
 appears is announced, and that F6 moves the keyboard. `--show` prints every
 control. It takes about a minute and opens windows, and says nothing about the

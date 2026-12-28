@@ -4,9 +4,10 @@ use super::scene::*;
 use super::*;
 use crate::core::{
     Download, Downloads, Failure, FailureKind, Field, Moment, Page, Permission, Popup, Progress,
-    Section, Session, TabAct,
+    Section, Session, TabAct, VaultAct, VaultField,
 };
 use crate::update::Version;
+use crate::vault::Desk;
 
 mod bars;
 mod dialogs;
@@ -14,6 +15,7 @@ mod lists;
 mod pages;
 mod panels;
 mod settings;
+mod vault;
 pub(super) use bars::{address_bar, footer, tiles};
 pub(crate) use dialogs::found_position;
 pub(super) use dialogs::{erase, find_bar, import, permission, quit, toast};
@@ -22,6 +24,7 @@ pub(super) use lists::{address, palette, results};
 pub(super) use pages::{failure, favourites, history, private_start};
 pub(super) use panels::{downloads, menu, site_panel, workspace};
 pub(super) use settings::{choices, settings};
+pub(super) use vault::{confirm, forget, key_panel, offer, passwords};
 
 /// A short message with an optional action.
 #[derive(Clone, Debug, PartialEq)]
@@ -103,6 +106,8 @@ pub(crate) struct Status<'a> {
     /// Both are read only while the settings show them.
     pub assistants: bool,
     pub assistant_active: bool,
+    /// None while the password module is off.
+    pub vault: Option<&'a Desk>,
 }
 
 /// What is known about new versions of Coeur.
@@ -154,6 +159,7 @@ pub(super) fn keys(command: &Command) -> &'static str {
         Show(Popup::Downloads) => "Ctrl+J",
         OpenPage(Page::Favourites) => "Ctrl+Shift+O",
         OpenPage(Page::History) => "Ctrl+H",
+        Vault(VaultAct::Fill(None)) => "Ctrl+Shift+L",
         OpenPage(Page::Settings(_)) => "Ctrl+,",
         Find => "Ctrl+F",
         Print => "Ctrl+P",
@@ -187,6 +193,7 @@ pub(super) mod samples {
         pub failure: Option<Failure>,
         pub update: Update,
         pub installed: bool,
+        pub vault: Option<Desk>,
     }
 
     impl Sample {
@@ -228,6 +235,7 @@ pub(super) mod samples {
                 failure: None,
                 update: Update::None,
                 installed: true,
+                vault: None,
             }
         }
 
@@ -257,6 +265,7 @@ pub(super) mod samples {
                 installed: self.installed,
                 assistants: true,
                 assistant_active: true,
+                vault: self.vault.as_ref(),
             }
         }
     }

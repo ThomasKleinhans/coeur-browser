@@ -72,6 +72,9 @@ public static class Reader {
         var window = AutomationElement.RootElement.FindFirst(TreeScope.Children, mine);
         if (window != null) {
           string title = window.Current.Name;
+          // A title read while it changes can be cut.
+          Thread.Sleep(20);
+          if (title != window.Current.Name) continue;
           if (System.Text.RegularExpressions.Regex.IsMatch(title, @"^Scene \d+ \w+ [\w-]+$") && seen.Add(title)) {
             Say(id, "view", title, "");
             Thread.Sleep(900);
@@ -98,13 +101,14 @@ BUILD = ("Set-Location '{folder}'; [Environment]::CurrentDirectory = '{folder}';
          "Add-Type -OutputAssembly reader.dll -ReferencedAssemblies UIAutomationClient, UIAutomationTypes, "
          "WindowsBase, '{folder}\\uia.dll' -TypeDefinition (Get-Content -Raw reader.cs)")
 # What has to be heard when a view appears without the focus on a named control.
-VIEWS = 35
+VIEWS = 49
 # A page that asks for a permission waits while another window hides it, and only
 # one window at a time has the keyboard.
 ALONE = [[21], [31, 32, 33, 34]]
 # Where the keyboard is after F6.
 FOCUS = {"focus-address": "^Edit address", "focus-tabs": ", selected$"}
-HEARD = {"menu": "Menu", "erase": "Erase", "quit": "download", "toast": "closed", "permission": "location"}
+HEARD = {"menu": "Menu", "erase": "Erase", "quit": "download", "toast": "closed", "permission": "location",
+         "passwords-remove": "Remove", "passwords-offer": "Save this password"}
 
 
 def shell(command):
@@ -167,7 +171,7 @@ def main():
     threading.Thread(target=server.serve_forever, daemon=True).start()
     url = f"http://127.0.0.1:{server.server_port}/start"
     # The theme changes nothing here. Side by side, to stay under a minute.
-    parts = [range(first, min(first + 8, 31)) for first in range(0, 31, 8)]
+    parts = [[index for index in range(VIEWS) if index not in sum(ALONE, [])][first::6] for first in range(6)]
     tools = Path(tempfile.mkdtemp(prefix="coeur-reader-"))
     (tools / "bridge.cs").write_text(BRIDGE)
     (tools / "reader.cs").write_text(READER)

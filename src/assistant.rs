@@ -16,7 +16,7 @@ mod tools;
 mod tray;
 mod worker;
 
-pub use access::{Setup, copy, is_on, new_key, profile, setup_text, turn_off, turn_on};
+pub use access::{Setup, is_on, new_key, profile, setup_text, turn_off, turn_on};
 use std::ffi::OsStr;
 
 const FRONT: &str = "--assistant";
