@@ -14,6 +14,8 @@ mod resources;
 #[cfg(feature = "tab-smoke")]
 mod scenes;
 #[cfg(feature = "tab-smoke")]
+mod sidebar_check;
+#[cfg(feature = "tab-smoke")]
 mod sleep_check;
 #[cfg(feature = "tab-smoke")]
 mod smoke;
@@ -250,7 +252,20 @@ struct Live {
     /// Set until Chromium answers a reload asked by the shell.
     reloading: Option<i32>,
     forms: vault::Forms,
+    icon: IconSearch,
 }
+
+/// Icons tried for the document of a page.
+#[derive(Default)]
+struct IconSearch {
+    found: bool,
+    asked: u8,
+    /// Addresses left to try if the one asked for cannot be used.
+    left: Vec<String>,
+}
+
+/// Downloads for one document. Some pages animate their icon.
+const MAX_ICON_TRIES: u8 = 4;
 
 /// A question the page is waiting on.
 struct Request {
@@ -288,9 +303,11 @@ struct Shell {
     messages: u64,
     /// Tab that goes to the workspace being created.
     moving: Option<Id>,
-    /// The page takes the keyboard after the next paint.
+    /// Tab where the middle button went down.
+    middle: Option<Id>,
     /// A repaint is on its way.
     repaint: Cell<bool>,
+    /// The page takes the keyboard after the next paint.
     to_page: Cell<bool>,
     asked_to_sleep: Option<Id>,
     updates: updates::Updates,
@@ -355,6 +372,7 @@ impl Shell {
                             request: None,
                             reloading: None,
                             forms: vault::Forms::default(),
+                            icon: IconSearch::default(),
                         },
                     );
                 } else {
@@ -748,6 +766,24 @@ impl Shell {
         }
     }
 
+    /// Asks for the next icon of a page, if one is left to try.
+    fn ask_icon(&mut self, id: Id) {
+        let (Some(page), Some(tab)) = (
+            self.live.get_mut(&id),
+            self.session.tabs.iter().find(|t| t.id == id),
+        ) else {
+            return;
+        };
+        if page.icon.left.is_empty() || page.icon.asked == MAX_ICON_TRIES {
+            return;
+        }
+        let address = page.icon.left.remove(0);
+        page.icon.asked += 1;
+        if let Some(host) = page.view.browser().and_then(|b| b.host()) {
+            engine::download_icon(&host, id, tab.url.clone(), address);
+        }
+    }
+
     fn receive(&mut self, id: Id, ev: Event) {
         if matches!(ev, Event::Document | Event::Crashed) {
             self.drop_request(id);
@@ -777,6 +813,7 @@ impl Shell {
                 page.activity.typed = false;
                 page.activity.sounded = false;
                 page.forms.renew();
+                page.icon = IconSearch::default();
                 if id == self.session.active
                     && let Some(search) = &mut self.open.find
                 {
@@ -831,6 +868,35 @@ impl Shell {
                     .filter(|c| !c.is_control())
                     .take(256)
                     .collect()
+            }
+            Event::Icons(addresses) => {
+                // A private tab shows no icon, so that it leaves none behind.
+                if tab.private || page.icon.found {
+                    return;
+                }
+                let addresses = engine::ranked_icons(addresses);
+                page.icon.found = addresses
+                    .first()
+                    .is_some_and(|address| self.session.take_known_icon(id, address));
+                if !page.icon.found {
+                    page.icon.left = addresses;
+                    self.ask_icon(id);
+                    return;
+                }
+            }
+            Event::Icon {
+                page: asked_by,
+                address,
+                png,
+            } => {
+                if page.icon.found || !core::same_host(&asked_by, &tab.url) {
+                    return;
+                }
+                page.icon.found = png.is_some_and(|png| self.session.add_icon(id, &address, &png));
+                if !page.icon.found {
+                    self.ask_icon(id);
+                    return;
+                }
             }
             Event::Address(url) if core::safe_url(&url) => {
                 tab.url = url;
@@ -905,6 +971,7 @@ pub fn open(session: Session, start: &str) -> bool {
         open: Open::default(),
         messages: 0,
         moving: None,
+        middle: None,
         repaint: Cell::default(),
         to_page: Cell::default(),
         asked_to_sleep: None,
@@ -923,6 +990,7 @@ pub fn open(session: Session, start: &str) -> bool {
     if crate::is_fixture_url(start) {
         smoke::start();
         wake_check::start();
+        sidebar_check::start();
         sleep_check::start();
         downloads_check::start();
         privacy_check::start();

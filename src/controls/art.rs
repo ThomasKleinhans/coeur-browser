@@ -3,6 +3,10 @@ use cef::{
 };
 
 use super::text_mask::Letter;
+use crate::{
+    core::Favicon,
+    engine::{Pixels, decode_icon},
+};
 use std::cell::Cell;
 
 const SIDE: usize = 96;
@@ -230,6 +234,84 @@ pub(super) fn leading(
     })
 }
 
+/// Average of the pixels under one output pixel centered on (x, y), for a
+/// picture whose longer side is `size`, centered in a square.
+fn sample(icon: &Pixels, x: f32, y: f32, size: f32, px: f32) -> [f32; 4] {
+    let (w, h) = (icon.width as f32, icon.height as f32);
+    let ratio = w.max(h) / size;
+    // A picture smaller than its place is smoothed over a whole pixel.
+    let reach = (px * ratio).max(1.0) / 2.0;
+    let (x, y) = (
+        x * ratio - (h - w).max(0.0) / 2.0,
+        y * ratio - (w - h).max(0.0) / 2.0,
+    );
+    let texels = |center: f32, side: usize| {
+        (center - reach).max(0.0) as usize..((center + reach).max(0.0).ceil() as usize).min(side)
+    };
+    let overlap = |index: usize, center: f32| {
+        (index as f32 + 1.0).min(center + reach) - (index as f32).max(center - reach)
+    };
+    let mut sum = [0.0; 4];
+    for row in texels(y, icon.height) {
+        for column in texels(x, icon.width) {
+            let weight = overlap(row, y) * overlap(column, x);
+            let start = (row * icon.width + column) * 4;
+            for (sum, value) in sum.iter_mut().zip(&icon.rgba[start..start + 4]) {
+                *sum += f32::from(*value) * weight;
+            }
+        }
+    }
+    sum.map(|value| value / 255.0 / (4.0 * reach * reach))
+}
+
+/// Whether a picture almost disappears on this color, such as a black sign on
+/// a dark window.
+fn lost(icon: &Pixels, ground: u32) -> bool {
+    let light = |r: f32, g: f32, b: f32| 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    let [_, r, g, b] = ground.to_be_bytes().map(f32::from);
+    let under = light(r, g, b);
+    let (mut all, mut seen) = (0.0, 0.0);
+    for pixel in icon.rgba.as_chunks::<4>().0 {
+        let [r, g, b, a] = [pixel[0], pixel[1], pixel[2], pixel[3]].map(f32::from);
+        all += a;
+        // The colors are premultiplied, so this is the change on screen. A
+        // vivid color shows even when it is as dark as what is under it.
+        let vivid = r.max(g).max(b) - r.min(g).min(b);
+        if (light(r, g, b) - under * a / 255.0).abs().max(vivid / 2.0) > 40.0 {
+            seen += a;
+        }
+    }
+    seen < all * 0.15
+}
+
+/// The icon of a site, `size` wide in the middle of its place. One that would
+/// not show on `ground` gets a plate under it.
+pub(super) fn site(
+    icon: &Favicon,
+    place: (i32, i32),
+    size: f32,
+    alpha: u32,
+    ground: u32,
+) -> Option<Image> {
+    let icon = decode_icon(&icon.png)?;
+    let [_, _, green, _] = ground.to_be_bytes();
+    let plate = lost(&icon, ground).then_some(if green < 128 { 0xfff1f1f4 } else { 0xff2b2a33 });
+    let (left, top) = ((place.0 as f32 - size) / 2.0, (place.1 as f32 - size) / 2.0);
+    let inset = if plate.is_some() { size / 9.0 } else { 0.0 };
+    let alpha = alpha as f32 / 255.0;
+    raster(place.0, place.1, |x, y, px, pixel| {
+        let (x, y) = (x - left, y - top);
+        if let Some(plate) = plate {
+            pixel.over(plate, rounded(x, y, size, size, size / 4.5, px));
+        }
+        let over = sample(&icon, x - inset, y - inset, size - 2.0 * inset, px);
+        let left_through = 1.0 - over[3];
+        for (under, over) in pixel.0.iter_mut().zip(over) {
+            *under = (over + *under * left_through).min(1.0) * alpha;
+        }
+    })
+}
+
 pub(super) fn divider(width: i32, height: i32, color: u32) -> Option<Image> {
     raster(width, height, |x, _, px, pixel| {
         let left = (width / 2) as f32;
@@ -409,6 +491,41 @@ mod tests {
         assert_eq!(rounded(0.5, 24.0, 58.0, 48.0, 12.0, 1.0), 1.0);
         assert_eq!(rounded(0.5, 0.5, 58.0, 48.0, 12.0, 1.0), 0.0);
         assert_eq!(rounded(-0.5, 24.0, 58.0, 48.0, 12.0, 1.0), 0.0);
+    }
+
+    fn plain(width: usize, height: usize, color: [u8; 4]) -> Pixels {
+        Pixels {
+            width,
+            height,
+            rgba: color.repeat(width * height),
+        }
+    }
+
+    #[test]
+    fn a_site_icon_keeps_its_color_and_its_shape() {
+        let icon = plain(32, 32, [200, 100, 0, 255]);
+        for (size, px) in [(18.0, 1.0), (18.0, 0.5), (24.0, 0.8), (48.0, 1.0)] {
+            let [r, g, b, a] = sample(&icon, size / 2.0, size / 2.0, size, px);
+            assert!((r - 200.0 / 255.0).abs() < 0.01 && (g - 100.0 / 255.0).abs() < 0.01);
+            assert!(b == 0.0 && (a - 1.0).abs() < 0.01);
+            assert_eq!(sample(&icon, size + 2.0, 1.0, size, px)[3], 0.0);
+        }
+        let wide = plain(32, 16, [255; 4]);
+        assert!(sample(&wide, 16.0, 16.0, 32.0, 1.0)[3] > 0.99);
+        assert_eq!(sample(&wide, 16.0, 4.0, 32.0, 1.0)[3], 0.0);
+    }
+
+    #[test]
+    fn only_an_icon_that_would_not_show_gets_a_plate() {
+        let (dark, light) = (0xff1b1a22, 0xfff3f2f6);
+        let black = plain(32, 32, [10, 10, 10, 255]);
+        assert!(lost(&black, dark) && !lost(&black, light));
+        let white = plain(32, 32, [255; 4]);
+        assert!(lost(&white, light) && !lost(&white, dark));
+        for vivid in [[190, 0, 0, 255], [0, 0, 200, 255], [240, 180, 0, 255]] {
+            let icon = plain(32, 32, vivid);
+            assert!(!lost(&icon, dark) && !lost(&icon, light), "{vivid:?}");
+        }
     }
 
     #[test]

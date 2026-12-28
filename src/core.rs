@@ -9,6 +9,7 @@ use url::Url;
 
 mod clock;
 mod downloads;
+mod icons;
 mod modules;
 mod permissions;
 mod productivity;
@@ -17,6 +18,7 @@ mod view;
 pub use crate::policy::Limits;
 pub use clock::{Moment, now};
 pub use downloads::{Download, Downloads, Progress, file_name};
+pub use icons::{Favicon, Icons, same_host};
 pub use modules::{Added, Module, Passwords, VaultAct};
 pub use permissions::{Answer, Permission, SiteRule, origin, permission_question};
 pub use productivity::{
@@ -73,6 +75,11 @@ pub enum Command {
     Context(i32, i32),
     /// The wheel turned at a point of the screen, by a number of pixels.
     Wheel(i32, i32, i32),
+    /// A mouse button went down at a point of the screen, while the address
+    /// field was open.
+    Pressed(i32, i32),
+    /// The middle button went down, or up again when false.
+    Middle(i32, i32, bool),
     /// A page took the keyboard while a panel was open.
     KeepKeyboard,
     /// A control received the focus.
@@ -154,12 +161,24 @@ pub struct Tab {
     /// When the tab was closed, in seconds since 1970.
     #[serde(default)]
     pub closed_at: u64,
+    /// Icon of its page among those of the same host. Zero when unknown.
+    #[serde(default)]
+    pub icon: Id,
+    /// Address of the sidebar favourite whose page this is. Such a page belongs
+    /// to no workspace: `workspace` is the last one it was shown in.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub favorite: String,
     /// Lives in memory only. `Session::stored` leaves these tabs out.
     #[serde(skip)]
     pub private: bool,
 }
 
 impl Tab {
+    /// Whether the tab is in the list of its workspace.
+    pub fn listed(&self) -> bool {
+        self.favorite.is_empty()
+    }
+
     pub fn shown_title(&self) -> std::borrow::Cow<'_, str> {
         match (self.private, self.title.as_str()) {
             (false, title) => title.into(),
@@ -226,6 +245,9 @@ pub struct Session {
     /// False in sessions saved before favourites had a place in the sidebar.
     #[serde(default)]
     pub(super) tiles_chosen: bool,
+    /// In a file of their own.
+    #[serde(skip)]
+    pub icons: Icons,
     next_id: Id,
     #[serde(default)]
     closed: VecDeque<(usize, Tab)>,
@@ -256,6 +278,7 @@ impl Session {
             updates_off: false,
             updates_checked: 0,
             tiles_chosen: true,
+            icons: Icons::default(),
             next_id: 1,
             closed: VecDeque::new(),
         };
@@ -282,8 +305,10 @@ impl Session {
         if !session.valid() {
             return Err("Session contains invalid tab data".to_owned());
         }
-        session.select(session.active);
         session.choose_tiles();
+        session.settle_favorite_pages();
+        session.select(session.active);
+        session.icons = Icons::load(dir);
         Ok(session)
     }
 
@@ -300,23 +325,8 @@ impl Session {
         if bytes.len() as u64 > MAX_SESSION_BYTES {
             return Err("Protected session exceeds the storage size limit".to_owned());
         }
-        let (temp, mut file) = loop {
-            let sequence = TEMP_FILE_SEQUENCE.fetch_add(1, Ordering::Relaxed);
-            let temp = dir.join(format!(".tabs-{}-{sequence}.tmp", std::process::id()));
-            match OpenOptions::new().write(true).create_new(true).open(&temp) {
-                Ok(file) => break (temp, file),
-                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
-                Err(error) => return Err(format!("Could not write session ({:?})", error.kind())),
-            }
-        };
-        let written = file.write_all(&bytes).and_then(|()| file.sync_all());
-        drop(file);
-        let committed = written.and_then(|()| fs::rename(&temp, dir.join(SESSION_FILE)));
-        if let Err(error) = committed {
-            let _ = fs::remove_file(temp);
-            return Err(format!("Could not save session ({:?})", error.kind()));
-        }
-        Ok(())
+        write_file(dir, SESSION_FILE, &bytes)?;
+        self.icons.save(dir, &self.icon_hosts())
     }
 
     /// What may be written to disk.
@@ -352,7 +362,7 @@ impl Session {
     }
 
     pub fn new_tab(&mut self, url: String) -> Id {
-        self.new_in_workspace(url, self.current_workspace())
+        self.add_tab(url, self.current_workspace(), String::new())
     }
 
     /// An empty address opens the start page of private tabs.
@@ -368,7 +378,7 @@ impl Session {
         self.tabs.iter().any(|tab| tab.private)
     }
 
-    fn new_in_workspace(&mut self, url: String, workspace: Id) -> Id {
+    fn add_tab(&mut self, url: String, workspace: Id, favorite: String) -> Id {
         let id = self.next_id;
         self.next_id += 1;
         self.tabs.push(Tab {
@@ -380,6 +390,8 @@ impl Session {
             pinned: false,
             position: None,
             closed_at: 0,
+            icon: 0,
+            favorite,
             private: false,
         });
         self.select(id);
@@ -387,11 +399,16 @@ impl Session {
     }
 
     pub fn select(&mut self, id: Id) -> bool {
-        let Some(tab) = self.tabs.iter().find(|tab| tab.id == id) else {
+        let current = self.tabs.iter().find(|tab| tab.id == self.active);
+        let current = current.map(|tab| tab.workspace);
+        let Some(tab) = self.tabs.iter_mut().find(|tab| tab.id == id) else {
             return false;
         };
-        if let Some(workspace) = self.workspaces.iter_mut().find(|w| w.id == tab.workspace) {
-            workspace.selected = id;
+        if !tab.listed() {
+            // It opens where the user is. The workspace keeps its own tab.
+            tab.workspace = current.unwrap_or(tab.workspace);
+        } else if let Some(w) = self.workspaces.iter_mut().find(|w| w.id == tab.workspace) {
+            w.selected = id;
         }
         self.active = id;
         true
@@ -404,6 +421,7 @@ impl Session {
         let mut removed = self.tabs.remove(index);
         removed.closed_at = now();
         let workspace = removed.workspace;
+        let favorite = !removed.listed();
         if !removed.private {
             self.closed.push_back((index, removed));
         }
@@ -411,29 +429,20 @@ impl Session {
             self.closed.pop_front();
         }
         if self.active == id {
-            let next_in_workspace = self.tabs[index..]
-                .iter()
-                .find(|t| t.workspace == workspace)
-                .or_else(|| {
-                    self.tabs[..index]
-                        .iter()
-                        .rev()
-                        .find(|t| t.workspace == workspace)
-                });
-            let next = next_in_workspace
-                .or_else(|| {
-                    self.workspaces
-                        .iter()
-                        .filter(|w| w.id != workspace)
-                        .find_map(|w| {
-                            self.tabs
-                                .iter()
-                                .find(|t| t.workspace == w.id && t.id == w.selected)
-                                .or_else(|| self.tabs.iter().find(|t| t.workspace == w.id))
-                        })
-                })
-                .map(|t| t.id);
+            let here = |t: &&Tab| t.listed() && t.workspace == workspace;
+            // The page of a favourite gives way to the tab it was opened over.
+            let next = favorite
+                .then(|| self.tab_of(workspace))
+                .flatten()
+                .or_else(|| self.tabs[index..].iter().find(here).map(|t| t.id))
+                .or_else(|| self.tabs[..index].iter().rev().find(here).map(|t| t.id))
+                .or_else(|| self.workspaces.iter().find_map(|w| self.tab_of(w.id)))
+                .or_else(|| self.tabs.first().map(|t| t.id));
             if let Some(next) = next {
+                // Only favourites are left: the workspace stays the same.
+                if let Some(tab) = self.tabs.iter_mut().find(|t| t.id == next && !t.listed()) {
+                    tab.workspace = workspace;
+                }
                 self.select(next);
             } else {
                 self.active = 0;
@@ -442,9 +451,14 @@ impl Session {
     }
 
     pub fn reopen(&mut self) -> Option<Id> {
-        let (index, tab) = self.closed.pop_back()?;
+        let (index, mut tab) = self.closed.pop_back()?;
+        if self.tabs.iter().any(|t| t.favorite == tab.favorite) {
+            // Its favourite was opened again since.
+            tab.favorite.clear();
+        }
         let id = tab.id;
         self.tabs.insert(index.min(self.tabs.len()), tab);
+        self.settle_favorite_pages();
         self.select(id);
         Some(id)
     }
@@ -470,6 +484,9 @@ impl Session {
         if let Some(index) = order.iter().position(|id| *id == self.active) {
             let position = (index as isize + delta).rem_euclid(order.len() as isize);
             self.select(order[position as usize]);
+        } else if let Some(tab) = self.tab_of(self.current_workspace()) {
+            // Back from the page of a favourite.
+            self.select(tab);
         }
     }
 
@@ -480,6 +497,27 @@ impl Session {
             .find(|tab| tab.id == self.active)
             .expect("non-empty session has an active tab")
     }
+}
+
+/// Replaces a file of the profile in one step.
+fn write_file(dir: &Path, name: &str, bytes: &[u8]) -> Result<(), String> {
+    let (temp, mut file) = loop {
+        let sequence = TEMP_FILE_SEQUENCE.fetch_add(1, Ordering::Relaxed);
+        let temp = dir.join(format!(".{name}-{}-{sequence}.tmp", std::process::id()));
+        match OpenOptions::new().write(true).create_new(true).open(&temp) {
+            Ok(file) => break (temp, file),
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(error) => return Err(format!("Could not write {name} ({:?})", error.kind())),
+        }
+    };
+    let written = file.write_all(bytes).and_then(|()| file.sync_all());
+    drop(file);
+    let committed = written.and_then(|()| fs::rename(&temp, dir.join(name)));
+    if let Err(error) = committed {
+        let _ = fs::remove_file(temp);
+        return Err(format!("Could not save {name} ({:?})", error.kind()));
+    }
+    Ok(())
 }
 
 fn parse_web_url(value: &str) -> Option<Url> {

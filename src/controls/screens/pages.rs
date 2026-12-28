@@ -137,7 +137,11 @@ pub(in super::super) fn favourites(status: &Status, w: i32, look: Look, measure:
                 font: Font::Medium,
                 actions,
                 radius: 8.0,
-                ..Line::page(&page.title, &page.url)
+                ..Line::page(
+                    &page.title,
+                    &page.url,
+                    status.session.icons.find(&page.url, page.icon),
+                )
             };
             scene.line(
                 area(x, *y, width, ROW),
@@ -151,7 +155,7 @@ pub(in super::super) fn favourites(status: &Status, w: i32, look: Look, measure:
     group(
         &mut y,
         "Sidebar tiles",
-        "Up to four favourites stay at the top of the sidebar.",
+        "Up to four favourites stay at the top of the sidebar. Each keeps its own page, the same in every workspace.",
         tiles,
     );
     let total = others.len();
@@ -247,7 +251,7 @@ pub(in super::super) fn history(status: &Status, w: i32, look: Look, measure: Me
                     Command::DeleteClosed(tab.id),
                 ),
             ],
-            ..Line::page(&tab.title, &tab.url)
+            ..Line::page(&tab.title, &tab.url, session.icons.find(&tab.url, tab.icon))
         };
         add(
             &mut y,
@@ -274,7 +278,11 @@ pub(in super::super) fn history(status: &Status, w: i32, look: Look, measure: Me
                 "Remove from history",
                 Command::DeleteVisit(page.url.clone()),
             )],
-            ..Line::page(&page.title, &page.url)
+            ..Line::page(
+                &page.title,
+                &page.url,
+                session.icons.find(&page.url, page.icon),
+            )
         };
         add(
             &mut y,
@@ -512,6 +520,7 @@ mod tests {
                 time: 0,
                 tile: false,
                 folder: String::new(),
+                icon: 0,
             });
         }
         let look = looks()[0].page();

@@ -80,8 +80,10 @@ fn fits(value: i32, size: i32, limit: i32) -> i32 {
 }
 
 impl Popups {
+    /// True when the rest of the window waits. The address field lets every
+    /// click through, and the click closes it.
     pub fn modal(&self) -> bool {
-        self.main.is_some()
+        self.backdrop.is_some()
     }
 
     pub fn surface(&self) -> Option<&Surface> {
@@ -116,7 +118,9 @@ impl Popups {
             self.main = None;
         }
         crate::engine::hold_keyboard(wanted.is_some());
-        self.cover(window, wanted.is_some());
+        let address = wanted == Some(Popup::Address);
+        context::report_presses(address);
+        self.cover(window, wanted.is_some() && !address);
         if let Some(popup) = wanted {
             let opened = self.main.is_none();
             if opened {

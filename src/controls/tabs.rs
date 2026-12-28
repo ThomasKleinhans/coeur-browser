@@ -20,6 +20,8 @@ pub(crate) struct TabItem {
     pub id: u64,
     pub title: String,
     pub site: String,
+    /// None shows the first letter of the site.
+    pub icon: Option<Favicon>,
     pub state: TabState,
     pub pinned: bool,
     pub private: bool,
@@ -231,8 +233,23 @@ impl Row {
             TabState::Failed => "!".to_owned(),
             _ => initial(&tab.site),
         };
+        let icon = tab
+            .icon
+            .as_ref()
+            .filter(|_| !matches!(tab.state, TabState::Loading | TabState::Failed))
+            .and_then(|icon| {
+                let ground = if selected {
+                    blend(colors.ground, colors.selected)
+                } else {
+                    colors.ground
+                };
+                let size = (LEADING, LEADING);
+                art::site(icon, size, LEADING as f32, fade(0xffffffff) >> 24, ground)
+            });
         let image = if tab.private && tab.state != TabState::Loading {
             badge(PRIVATE_BADGE, Glyph::Icon(Icon::Private), 14.0)
+        } else if icon.is_some() {
+            icon
         } else {
             text_mask::letter(&letter, 11).and_then(|letter| {
                 badge(site_color(&tab.site), Glyph::Letter(&letter), letter.size())
@@ -535,15 +552,20 @@ impl Tabs {
 
     /// Where a menu for this tab opens when no pointer is involved.
     pub fn place_of(&self, id: u64) -> Option<Point> {
-        let rows = self.rows.borrow();
-        let row = rows
-            .iter()
-            .find(|row| matches!(&*row.shown.borrow(), Some((tab, _)) if tab.id == id))?;
-        let bounds = row.panel.bounds_in_screen();
+        let bounds = self.row_of(id)?;
         Some(Point {
             x: bounds.x + 40,
             y: bounds.y + bounds.height,
         })
+    }
+
+    /// Where the row of a tab is on the screen.
+    pub fn row_of(&self, id: u64) -> Option<Rect> {
+        let rows = self.rows.borrow();
+        let row = rows
+            .iter()
+            .find(|row| matches!(&*row.shown.borrow(), Some((tab, _)) if tab.id == id))?;
+        Some(row.panel.bounds_in_screen())
     }
 }
 

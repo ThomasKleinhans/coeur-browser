@@ -520,6 +520,7 @@ fn draw(drawings: &mut Drawings, area: Area, art: &Art) -> Option<Image> {
                 let letter = text_mask::letter(letter, 11)?;
                 plain(*color).with(Glyph::Letter(&letter), letter.size(), 0xffffffff)
             }
+            Art::Site(icon, side, ground) => art::site(icon, size, *side as f32, 0xff, *ground),
             Art::Letter(letter, size, color) => {
                 let letter = text_mask::letter(letter, *size)?;
                 plain(0).with(Glyph::Letter(&letter), letter.size(), *color)

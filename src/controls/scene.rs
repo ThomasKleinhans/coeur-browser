@@ -63,6 +63,8 @@ pub(super) enum Art {
     Icon(Icon, f32, u32),
     /// First letter of a site on its color, or an icon.
     Badge(String, u32),
+    /// Icon of a site: its side and the color it is shown on.
+    Site(Favicon, i32, u32),
     /// One letter alone: its size and color.
     Letter(String, i32, u32),
     /// Discs from the outside in.
@@ -227,7 +229,7 @@ impl Default for Line {
 
 impl Line {
     /// A page with its badge, title and site.
-    pub fn page(title: &str, url: &str) -> Self {
+    pub fn page(title: &str, url: &str, icon: Option<Favicon>) -> Self {
         let host = site(url);
         let title = page_title(title);
         let title = if title.is_empty() {
@@ -240,7 +242,11 @@ impl Line {
             title
         };
         Self {
-            lead: Some(Art::Badge(initial(&host), site_color(&host))),
+            lead: Some(match icon {
+                // The scene fills in the ground.
+                Some(icon) => Art::Site(icon, 18, 0),
+                None => Art::Badge(initial(&host), site_color(&host)),
+            }),
             detail: if title == host { String::new() } else { host },
             title,
             ..Self::default()
@@ -510,7 +516,10 @@ impl<'a> Scene<'a> {
             self.text(area(left, y, 44, h), &line.before, Font::Small, muted);
             left += 50;
         }
-        if let Some(lead) = line.lead {
+        if let Some(mut lead) = line.lead {
+            if let Art::Site(_, _, ground) = &mut lead {
+                *ground = self.look.ground;
+            }
             self.art(area(left, y + (h - 18) / 2, 18, 18), lead);
             left += 28;
         }
@@ -683,7 +692,7 @@ pub(super) mod check {
                 LineAction::Text("Show in sidebar", Command::Dismiss),
                 LineAction::Icon(Icon::Close, 14.0, "Delete", Command::Dismiss),
             ],
-            ..Line::page(&"long ".repeat(60), "https://www.example.com/a")
+            ..Line::page(&"long ".repeat(60), "https://www.example.com/a", None)
         };
         scene.line(area(0, 0, 640, 44), line, Command::Dismiss);
         assert_fits(&scene.items, 640, 44);

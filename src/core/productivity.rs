@@ -49,6 +49,9 @@ pub struct PageRecord {
     /// Folder of an imported favourite, such as "Work / Rust".
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub folder: String,
+    /// Icon of the page, as in `Tab`.
+    #[serde(default)]
+    pub icon: Id,
 }
 
 /// A favourite of another browser.
@@ -83,28 +86,70 @@ impl Session {
         let workspace = self.current_workspace();
         self.tabs
             .iter()
-            .filter(move |t| t.workspace == workspace && t.pinned)
+            .filter(move |t| t.listed() && t.workspace == workspace && t.pinned)
             .chain(
                 self.tabs
                     .iter()
-                    .filter(move |t| t.workspace == workspace && !t.pinned),
+                    .filter(move |t| t.listed() && t.workspace == workspace && !t.pinned),
             )
     }
 
-    pub fn open_workspace(&mut self, id: Id, start: &str) -> bool {
-        let Some(workspace) = self.workspaces.iter().find(|w| w.id == id) else {
-            return false;
-        };
-        let existing = self
+    /// The tab a workspace opens on: the last one selected there, or its first.
+    pub(super) fn tab_of(&self, workspace: Id) -> Option<Id> {
+        let selected = self.workspaces.iter().find(|w| w.id == workspace)?.selected;
+        let mut tabs = self
             .tabs
             .iter()
-            .find(|t| t.workspace == id && t.id == workspace.selected)
-            .or_else(|| self.tabs.iter().find(|t| t.workspace == id))
+            .filter(|t| t.listed() && t.workspace == workspace)
             .map(|t| t.id);
-        if let Some(tab) = existing {
+        let first = tabs.next()?;
+        Some(if tabs.any(|id| id == selected) {
+            selected
+        } else {
+            first
+        })
+    }
+
+    /// Shows the page of a sidebar favourite as it was left, in any workspace.
+    /// It is opened the first time. False when the sidebar has no such favourite.
+    pub fn open_tile(&mut self, url: &str) -> bool {
+        if !self.tiles().any(|page| page.url == url) {
+            return false;
+        }
+        match self.tabs.iter().find(|t| t.favorite == url).map(|t| t.id) {
+            Some(tab) => self.select(tab),
+            None => {
+                self.add_tab(url.to_owned(), self.current_workspace(), url.to_owned());
+                true
+            }
+        }
+    }
+
+    /// The page of a favourite that has left the sidebar becomes a tab of the
+    /// workspace it was last shown in. A favourite has one page at most.
+    pub fn settle_favorite_pages(&mut self) {
+        let mut known: HashSet<String> = self.tiles().map(|page| page.url.clone()).collect();
+        for tab in &mut self.tabs {
+            if !tab.listed() && !known.remove(&tab.favorite) {
+                tab.favorite.clear();
+            }
+        }
+        self.select(self.active);
+    }
+
+    pub fn delete_favorite(&mut self, url: &str) {
+        self.favorites.retain(|page| page.url != url);
+        self.settle_favorite_pages();
+    }
+
+    pub fn open_workspace(&mut self, id: Id, start: &str) -> bool {
+        if !self.workspaces.iter().any(|w| w.id == id) {
+            return false;
+        }
+        if let Some(tab) = self.tab_of(id) {
             self.select(tab);
         } else {
-            self.new_in_workspace(start.to_owned(), id);
+            self.add_tab(start.to_owned(), id, String::new());
         }
         true
     }
@@ -180,13 +225,15 @@ impl Session {
             .id
     }
 
-    /// The selected tab stays selected, so its workspace opens with it.
+    /// The selected tab stays selected, so its workspace opens with it. The page
+    /// of a favourite becomes a tab like the others.
     pub fn move_tab(&mut self, id: Id, workspace: Id) {
         if !self.workspaces.iter().any(|w| w.id == workspace) {
             return;
         }
         if let Some(tab) = self.tabs.iter_mut().find(|t| t.id == id) {
             tab.workspace = workspace;
+            tab.favorite.clear();
         }
         self.select(self.active);
     }
@@ -214,11 +261,16 @@ impl Session {
             return;
         };
         let tab = &self.tabs[index];
+        if !tab.listed() {
+            return;
+        }
         let candidates = self
             .tabs
             .iter()
             .enumerate()
-            .filter(|(_, other)| other.workspace == tab.workspace && other.pinned == tab.pinned)
+            .filter(|(_, other)| {
+                other.listed() && other.workspace == tab.workspace && other.pinned == tab.pinned
+            })
             .map(|(i, _)| i)
             .collect::<Vec<_>>();
         let current = candidates.iter().position(|&i| i == index).unwrap_or(0);
@@ -231,7 +283,7 @@ impl Session {
     }
 
     pub fn toggle_pin(&mut self, id: Id) {
-        if let Some(tab) = self.tabs.iter_mut().find(|t| t.id == id) {
+        if let Some(tab) = self.tabs.iter_mut().find(|t| t.id == id && t.listed()) {
             tab.pinned = !tab.pinned;
         }
     }
@@ -244,6 +296,7 @@ impl Session {
         };
         if let Some(index) = self.favorites.iter().position(|entry| entry.url == tab.url) {
             self.favorites.remove(index);
+            self.settle_favorite_pages();
         } else if safe_url(&tab.url) {
             let entry = PageRecord {
                 url: tab.url.clone(),
@@ -251,6 +304,7 @@ impl Session {
                 time: 0,
                 tile: self.tiles().count() < MAX_TILES,
                 folder: String::new(),
+                icon: tab.icon,
             };
             self.favorites.insert(0, entry);
             self.favorites.truncate(MAX_FAVOURITES);
@@ -276,6 +330,7 @@ impl Session {
                 time: 0,
                 tile: false,
                 folder: page.folder,
+                icon: 0,
             });
             added += 1;
         }
@@ -295,6 +350,7 @@ impl Session {
         if let Some(page) = self.favorites.iter_mut().find(|page| page.url == url) {
             page.tile = !page.tile && !full;
         }
+        self.settle_favorite_pages();
     }
 
     /// Earlier versions showed the four most recent favourites.
@@ -316,6 +372,7 @@ impl Session {
             time: now(),
             tile: false,
             folder: String::new(),
+            icon: tab.icon,
         };
         self.history.retain(|old| old.url != entry.url);
         self.history.insert(0, entry);
@@ -437,6 +494,76 @@ mod tests {
         session.tiles_chosen = false;
         session.choose_tiles();
         assert_eq!(session.tiles().count(), MAX_TILES);
+        assert!(session.valid());
+    }
+
+    #[test]
+    fn a_sidebar_favourite_has_one_page_for_all_workspaces() {
+        let start = "https://example.com/";
+        let mail = "https://mail.example/";
+        let mut session = Session::fresh(start);
+        let personal = session.active;
+        assert!(!session.open_tile(mail));
+        let tab = session.new_tab(mail.to_owned());
+        session.toggle_favorite(tab);
+        session.close(tab);
+        assert!(session.open_tile(mail));
+        let page = session.active;
+        let listed = |s: &Session| s.workspace_tabs().map(|t| t.id).collect::<Vec<_>>();
+        assert_eq!(listed(&session), [personal]);
+        // It moved on to another page, and is found again as it was left.
+        session.tabs.last_mut().unwrap().url = format!("{mail}inbox");
+        let work = session.add_workspace("Work", 1).unwrap();
+        session.open_workspace(work, start);
+        let notes = session.active;
+        assert!(session.open_tile(mail));
+        assert_eq!((session.active, session.current_workspace()), (page, work));
+        assert_eq!(listed(&session), [notes]);
+        // The way back is the tab each workspace was on.
+        session.cycle(1);
+        assert_eq!(session.active, notes);
+        session.open_tile(mail);
+        session.open_workspace(0, start);
+        assert_eq!(session.active, personal);
+        session.open_tile(mail);
+        session.toggle_pin(page);
+        session.reorder_tab(page, -1);
+        assert!(!session.active().pinned);
+
+        let stored = serde_json::to_vec(&session.stored()).unwrap();
+        let restored: Session = serde_json::from_slice(&stored).unwrap();
+        assert!(restored.valid());
+        assert_eq!(restored.active().favorite, mail);
+
+        // Closing it shows the tab below, and one page at most comes back.
+        session.close(page);
+        assert_eq!(session.active, personal);
+        session.open_tile(mail);
+        let again = session.active;
+        assert_eq!(session.reopen(), Some(page));
+        assert_eq!(session.tabs.iter().filter(|t| !t.listed()).count(), 1);
+        session.close(page);
+
+        // Without its favourite, the page is a tab of the current workspace.
+        session.open_workspace(work, start);
+        session.open_tile(mail);
+        session.toggle_tile(mail);
+        assert_eq!(listed(&session).len(), 2);
+        assert_eq!((session.active, session.current_workspace()), (again, work));
+        assert!(session.valid());
+    }
+
+    #[test]
+    fn the_last_tab_leaves_the_open_favourites() {
+        let mut session = Session::fresh("https://example.com/");
+        let tab = session.active;
+        session.toggle_favorite(tab);
+        session.open_tile("https://example.com/");
+        let page = session.active;
+        session.select(tab);
+        session.close(tab);
+        assert_eq!(session.active, page);
+        assert_eq!(session.workspace_tabs().count(), 0);
         assert!(session.valid());
     }
 

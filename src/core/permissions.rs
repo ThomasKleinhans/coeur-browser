@@ -171,6 +171,7 @@ impl Session {
     pub fn erase_history(&mut self) {
         self.history.clear();
         self.closed.clear();
+        self.forget_unused_icons();
     }
 
     /// Returns false when the page has no site of its own.

@@ -109,7 +109,7 @@ pub(in super::super) fn address_bar(
 pub(in super::super) fn tiles(session: &Session, colors: &Palette, measure: Measure) -> Sheet {
     const H: i32 = 52;
     let mut scene = Scene::new(colors.shell(), measure);
-    let current = &session.active().url;
+    let current = &session.active().favorite;
     let mut x = 0;
     let mut count = 0;
     let background = |scene: &mut Scene, place: Area, fill| {
@@ -135,9 +135,18 @@ pub(in super::super) fn tiles(session: &Session, colors: &Palette, measure: Meas
             },
         );
         let host = site(&page.url);
-        let art = match service(&host) {
-            Some((icon, accent)) => Art::Icon(icon, 21.0, tint(accent, colors.dark)),
-            None => Art::Letter(initial(&host), 20, tint(site_color(&host), colors.dark)),
+        let icon = session.icons.find(&page.url, page.icon);
+        let art = match (icon, service(&host)) {
+            (Some(icon), _) => {
+                let fill = if selected {
+                    colors.tile_selected
+                } else {
+                    colors.tile
+                };
+                Art::Site(icon, 24, blend(colors.ground, fill))
+            }
+            (None, Some((icon, accent))) => Art::Icon(icon, 21.0, tint(accent, colors.dark)),
+            (None, None) => Art::Letter(initial(&host), 20, tint(site_color(&host), colors.dark)),
         };
         scene.art(place, art);
         let title = page_title(&page.title);
@@ -149,7 +158,10 @@ pub(in super::super) fn tiles(session: &Session, colors: &Palette, measure: Meas
         press(
             &mut scene,
             place,
-            format!("Favourite: {title}"),
+            format!(
+                "Favourite: {title}{}",
+                if selected { ", selected" } else { "" }
+            ),
             format!("{title}\n{host}"),
             Command::OpenFavorite(page.url.clone()),
         );

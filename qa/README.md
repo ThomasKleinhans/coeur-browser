@@ -120,6 +120,18 @@ Opens pages that lose nothing on reload and pages with something to lose, and
 checks which ones sleep. The second command puts 35 tabs to sleep and wakes them,
 several times, and counts the reloads that had to be asked twice.
 
+## Sidebar
+
+Build with `tab-smoke` as above, then, on a display at 100%:
+
+```powershell
+python qa/sidebar-check.py --exe $exe
+```
+
+Requires `pillow`. Checks site icons, the middle click, clicks while the address
+bar is open, and the pages of the favourites, also after a restart. It sends the
+clicks as messages and does not touch the mouse.
+
 ## Downloads
 
 Build with `tab-smoke` as above, then:

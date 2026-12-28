@@ -209,6 +209,8 @@ impl Shell {
         // These happen all the time and change nothing else.
         match cmd {
             Command::Wheel(x, y, distance) => return self.controls.wheel(x, y, distance),
+            Command::Pressed(x, y) => return self.pressed(x, y),
+            Command::Middle(x, y, down) => return self.middle(x, y, down),
             Command::KeepKeyboard => return self.controls.keep_keyboard(),
             Command::Focused => return self.controls.follow_focus(&self.window),
             _ => {}
@@ -229,6 +231,29 @@ impl Shell {
         self.paint();
     }
 
+    /// A click beside the address field closes it. The click itself has gone to
+    /// what is under the pointer, which acts when the button goes up.
+    fn pressed(&mut self, x: i32, y: i32) {
+        if self.open.popup != Some(Popup::Address) || self.controls.in_panel(x, y) {
+            return;
+        }
+        // The click may have chosen another field to type in.
+        let elsewhere = self.controls.typing_elsewhere(&self.window);
+        self.close_panel();
+        self.to_page.set(!elsewhere);
+        self.paint();
+    }
+
+    /// Closes a tab when the middle button goes down and up on it.
+    fn middle(&mut self, x: i32, y: i32, down: bool) {
+        let tab = self.controls.tab_at(&self.session, x, y);
+        if down {
+            self.middle = tab;
+        } else if let Some(tab) = self.middle.take().filter(|&id| tab == Some(id)) {
+            self.apply(Command::CloseTab(tab));
+        }
+    }
+
     fn run(&mut self, cmd: Command, before: Option<Popup>) {
         use Command::*;
         let id = self.session.active;
@@ -244,7 +269,7 @@ impl Shell {
             }
             CloseWindow => self.window.close(),
 
-            Dismiss | Wheel(..) | KeepKeyboard | Focused => {}
+            Dismiss | Wheel(..) | Pressed(..) | Middle(..) | KeepKeyboard | Focused => {}
             Show(popup) => {
                 if before != Some(popup) || popup == Popup::Address {
                     self.open_panel(popup);
@@ -400,7 +425,7 @@ impl Shell {
             SetTheme(theme) => self.session.theme = theme,
             ToggleTheme => self.session.theme = self.session.theme.toggled(),
             ToggleSidebar => self.session.compact = !self.session.compact,
-            DeleteFavorite(url) => self.session.favorites.retain(|page| page.url != url),
+            DeleteFavorite(url) => self.session.delete_favorite(&url),
             Import(index) => self.import(index),
             ToggleTile(url) => self.session.toggle_tile(&url),
             DeleteVisit(url) => self.session.history.retain(|page| page.url != url),
@@ -464,6 +489,7 @@ impl Shell {
                     self.show();
                 }
             }
+            OpenFavorite(url) if self.session.open_tile(&url) => self.show(),
             OpenFavorite(url) => {
                 // A favourite already open in this workspace is reused.
                 let open = self

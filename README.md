@@ -81,16 +81,21 @@ $env:COEUR_BROWSER_SEARCH = 'https://www.google.com/search?q={query}'
 .\target\release\coeur_browser.exe
 ```
 
-The default profile is `%LOCALAPPDATA%\CoeurBrowser`. It holds Chromium's browsing data and the Windows user-protected `tabs.dat` snapshot. The snapshot contains tab IDs, order, titles, full URLs, sleep protection, and the active tab. Windows [DPAPI](https://learn.microsoft.com/en-us/windows/win32/api/dpapi/nf-dpapi-cryptprotectdata) protects the snapshot for the current user. Programs running under that account may still read it. Full URLs can include private terms and parameters. This protection applies only to the snapshot. If it cannot be restored, close the browser and move `tabs.dat` to a safe backup before starting fresh. A normal shutdown saves the session. The snapshot also holds workspace names and order, pinned tabs, up to 2,000 favourites, up to 160 history entries and up to 32 recently closed tabs. A restart restores URLs and titles, and the reading position of tabs that were asleep. It does not restore back/forward history or form state.
+The default profile is `%LOCALAPPDATA%\CoeurBrowser`. It holds Chromium's browsing data and the Windows user-protected `tabs.dat` snapshot. The snapshot contains tab IDs, order, titles, full URLs, sleep protection, and the active tab. Windows [DPAPI](https://learn.microsoft.com/en-us/windows/win32/api/dpapi/nf-dpapi-cryptprotectdata) protects the snapshot for the current user. Programs running under that account may still read it. Full URLs can include private terms and parameters. This protection applies only to the snapshot. If it cannot be restored, close the browser and move `tabs.dat` to a safe backup before starting fresh. A normal shutdown saves the session. `icons.dat`, protected in the same way, holds small copies of the site icons of the pages listed in the snapshot. The snapshot also holds workspace names and order, pinned tabs, up to 2,000 favourites, up to 160 history entries and up to 32 recently closed tabs. A restart restores URLs and titles, and the reading position of tabs that were asleep. It does not restore back/forward history or form state.
 
 Set `COEUR_BROWSER_PROFILE` to another absolute path for a separate local profile. The QA harness also sets `COEUR_BROWSER_URL` to a loopback start page and supplies a fresh temporary profile.
 
 ### Interface
 
 The sidebar holds the navigation buttons, up to four favourites as tiles, the
-tabs and the workspaces. The tab list scrolls. A tab shows its close button on
-hover or when selected. Right-click a tab to pin it, move it, add it to the
-favourites, put it to sleep or keep it awake.
+tabs and the workspaces. Tabs and favourites show the icon of their site, or a
+letter when it has none. The tab list scrolls. A tab shows its close button on
+hover or when selected, and a middle click closes it. Right-click a tab to pin
+it, move it, add it to the favourites, put it to sleep or keep it awake.
+
+A favourite of the sidebar has a page of its own, which is not among the tabs.
+Its tile opens it in any workspace, as you left it, and it stays loaded until
+you close it. See the [decision](docs/adr/0022-site-icons-and-favourite-pages.md).
 
 The empty parts of the top bar move the window, like a Windows title bar.
 
@@ -221,8 +226,8 @@ transfer. Pause and resume are not available. See the [decision](docs/adr/0007-d
 
 - **Put to sleep**, in the menu of a tab, releases the memory of its page. The tab stays in the sidebar. Selecting it reloads the page at the same reading position, with its back and forward history. Save your work first: script state and form edits are lost. If the page shares its process with another tab, its history is lost too. See the [decision and its limits](docs/adr/0006-wake-restoration.md).
 - **Automatic sleep** does it for tabs you no longer use, when one of the limits in the settings is reached: 30 minutes without use, 2 GB for all of Coeur, or 12 loaded tabs. It is on by default. Coeur first asks the page whether a reload would lose something. A tab stays loaded when it plays sound or video, is in a call, downloads a file, holds text you typed or unsaved work, or belongs to a site that may send you notifications. The settings change each limit or turn it off. See the [decision and its limits](docs/adr/0014-automatic-sleep.md).
-- **Keep awake**, in the menu of a tab, prevents both, and is remembered after a restart. Pages reached by submitting a form, and pages that are loading, were typed in, use the camera or microphone, or show an error, are never put to sleep.
-- A sleeping tab has a faded badge. **Settings > Sleep and memory** shows the memory and processor use of all Coeur processes, the number of loaded and sleeping tabs, and the limits for automatic sleep.
+- **Keep awake**, in the menu of a tab, prevents both, and is remembered after a restart. The pages of the sidebar favourites do not sleep by themselves. Pages reached by submitting a form, and pages that are loading, were typed in, use the camera or microphone, or show an error, are never put to sleep.
+- A sleeping tab has a faded icon. **Settings > Sleep and memory** shows the memory and processor use of all Coeur processes, the number of loaded and sleeping tabs, and the limits for automatic sleep.
 
 These environment variables replace the limits of the settings for one launch.
 

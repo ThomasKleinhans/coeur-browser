@@ -163,8 +163,8 @@ pub(super) fn tab(session: &Session, tab: &Tab, sleeping: bool) -> Vec<Entry> {
     let known = |name: &str, what| line(name, what).with_keys(Command::Active(what));
     let saved = session.favorite(&tab.url);
     let mut places = vec![
-        known("Up", TabAct::Up),
-        known("Down", TabAct::Down),
+        known("Up", TabAct::Up).state(None, tab.listed()),
+        known("Down", TabAct::Down).state(None, tab.listed()),
         Entry::Separator,
     ];
     let others = session
@@ -182,7 +182,8 @@ pub(super) fn tab(session: &Session, tab: &Tab, sleeping: bool) -> Vec<Entry> {
         line(
             if tab.pinned { "Unpin tab" } else { "Pin tab" },
             TabAct::Pin,
-        ),
+        )
+        .state(None, tab.listed()),
         known(
             if saved {
                 "Remove from favourites"

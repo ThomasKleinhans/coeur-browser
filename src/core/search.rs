@@ -74,6 +74,7 @@ pub struct Hit {
     pub title: String,
     pub url: String,
     pub time: u64,
+    pub icon: Id,
 }
 
 impl Hit {
@@ -83,6 +84,7 @@ impl Hit {
             title: page.title.clone(),
             url: page.url.clone(),
             time: page.time,
+            icon: page.icon,
         }
     }
 }
@@ -112,6 +114,7 @@ pub fn find(session: &Session, query: &str, limits: [usize; 3]) -> Vec<Hit> {
             title: t.title.clone(),
             url: t.url.clone(),
             time: 0,
+            icon: t.icon,
         })
         .collect();
     let groups = [
@@ -146,6 +149,7 @@ pub fn suggest(session: &Session, query: &str) -> Vec<Hit> {
         title: query.to_owned(),
         url: String::new(),
         time: 0,
+        icon: 0,
     }];
     hits.extend(find(session, query, [3, 2, 2]));
     hits

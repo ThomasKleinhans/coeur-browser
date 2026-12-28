@@ -239,6 +239,9 @@ impl Shell {
                 _ if tab.private => "Private tab".to_owned(),
                 _ => "Untitled".to_owned(),
             },
+            icon: (!tab.private)
+                .then(|| self.session.icons.find(&tab.url, tab.icon))
+                .flatten(),
             site,
             state,
             pinned: tab.pinned,
@@ -278,7 +281,9 @@ impl Shell {
             {
                 Some("This page is busy and cannot sleep now.")
             }
-            _ if id == self.session.active && self.session.workspace_tabs().count() < 2 => {
+            _ if id == self.session.active
+                && self.session.workspace_tabs().all(|tab| tab.id == id) =>
+            {
                 Some("Open another tab before putting this one to sleep.")
             }
             _ => None,
@@ -386,7 +391,9 @@ impl Shell {
                     id: tab.id,
                     active: tab.id == self.session.active,
                     loading: p.loading,
+                    // A sidebar favourite reopens at once, so its page stays.
                     protected: tab.protected
+                        || !tab.listed()
                         || self.notifies(tab)
                         || self.sources.values().any(|&source| source == tab.id),
                     restorable: p.can_sleep()

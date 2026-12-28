@@ -9,6 +9,7 @@ use cef::*;
 pub(crate) mod blocking;
 mod downloads;
 mod forms;
+mod icons;
 mod page_check;
 mod permissions;
 mod quiet;
@@ -18,6 +19,7 @@ pub use blocking::{blocked_count, load_rules, rules_ready, set_blocking};
 use downloads::Transfers;
 pub use downloads::cancel_download;
 pub use forms::{Form, fill as fill_login, fill_details, look as look_for_login};
+pub use icons::{Pixels, decode_icon, download_icon, ranked as ranked_icons};
 pub use page_check::{Verdict, ask_frames, child_app};
 use permissions::Permissions;
 pub use permissions::{answer, forget_site};
@@ -37,6 +39,14 @@ pub enum Event {
     Checked(i32, Verdict),
     Address(String),
     Title(String),
+    /// Addresses of the icons of the page.
+    Icons(Vec<String>),
+    /// An icon asked for a page, as PNG. None when it cannot be used.
+    Icon {
+        page: String,
+        address: String,
+        png: Option<Vec<u8>>,
+    },
     Loading(bool, bool, bool),
     /// Something was refused. The page itself is fine.
     Notice(String),
@@ -329,6 +339,14 @@ wrap_display_handler! {
 
         fn on_title_change(&self, _browser: Option<&mut Browser>, title: Option<&CefString>) {
             event(self.id, Event::Title(title.map(ToString::to_string).unwrap_or_default()));
+        }
+
+        fn on_favicon_urlchange(
+            &self, _browser: Option<&mut Browser>, urls: Option<&mut CefStringList>,
+        ) {
+            if let Some(urls) = urls {
+                event(self.id, Event::Icons(icons::addresses(urls)));
+            }
         }
     }
 }

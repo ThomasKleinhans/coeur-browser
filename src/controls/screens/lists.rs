@@ -21,7 +21,7 @@ fn from_hit(hit: Hit, session: &Session, palette: bool) -> Found {
         group: None,
         line: Line {
             note: note.to_owned(),
-            ..Line::page(&hit.title, &hit.url)
+            ..Line::page(&hit.title, &hit.url, session.icons.find(&hit.url, hit.icon))
         },
         command,
     };

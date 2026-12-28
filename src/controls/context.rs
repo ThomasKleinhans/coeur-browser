@@ -1,6 +1,6 @@
-//! Right clicks and the wheel. The toolkit does not report them for its own
-//! views, so the messages of this thread are observed. They always continue to
-//! Chromium unchanged.
+//! Right and middle clicks, the wheel, and clicks beside the address field. The
+//! toolkit does not report them for its own views, so the messages of this
+//! thread are observed. They always continue to Chromium unchanged.
 use crate::{core::Command, ui::command};
 use cef::{Point, display_convert_screen_point_from_pixels};
 use windows_sys::Win32::{
@@ -12,7 +12,8 @@ use windows_sys::Win32::{
         WindowsAndMessaging::{
             CallNextHookEx, GA_ROOT, GetAncestor, HC_ACTION, MSG, PM_REMOVE,
             SPI_GETWHEELSCROLLLINES, SetWindowsHookExW, SystemParametersInfoW, WH_GETMESSAGE,
-            WM_CONTEXTMENU, WM_MOUSEWHEEL, WM_NCDESTROY, WM_RBUTTONUP,
+            WM_CONTEXTMENU, WM_LBUTTONDOWN, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEWHEEL,
+            WM_NCDESTROY, WM_NCLBUTTONDOWN, WM_POINTERDOWN, WM_RBUTTONDOWN, WM_RBUTTONUP,
         },
     },
 };
@@ -21,13 +22,22 @@ const ID: usize = 1;
 /// Pixels for one line of the Windows wheel setting.
 const LINE: i32 = 34;
 
-thread_local! { static WINDOW: std::cell::Cell<HWND> = const { std::cell::Cell::new(std::ptr::null_mut()) }; }
+thread_local! {
+    static WINDOW: std::cell::Cell<HWND> = const { std::cell::Cell::new(std::ptr::null_mut()) };
+    static PRESSES: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Whether to tell when a mouse button goes down anywhere in the window.
+pub(super) fn report_presses(wanted: bool) {
+    PRESSES.set(wanted);
+}
 
 /// Position sent when the menu key is pressed, where no pointer is involved.
 pub const KEYBOARD: i32 = i32::MIN;
 
 /// Starts observing the top-level window, which this thread owns. If Windows
-/// refuses, only the right-click menus and the wheel in lists are missing.
+/// refuses, only the right-click menus, the middle click and the wheel in
+/// lists are missing.
 pub(crate) fn watch(window: HWND) {
     WINDOW.set(window);
     // SAFETY: The window belongs to this thread. Both procedures stay loaded
@@ -64,6 +74,9 @@ unsafe extern "system" fn retrieved(code: i32, wparam: WPARAM, lparam: LPARAM) -
     if code == HC_ACTION as i32 && wparam == PM_REMOVE as usize {
         // SAFETY: For this hook, `lparam` points to a live MSG.
         let message = unsafe { &*(lparam as *const MSG) };
+        if PRESSES.get() {
+            report_press(message);
+        }
         if message.message == WM_MOUSEWHEEL {
             // SAFETY: GetAncestor accepts any window handle.
             let root = unsafe { GetAncestor(message.hwnd, GA_ROOT) };
@@ -88,6 +101,31 @@ unsafe extern "system" fn retrieved(code: i32, wparam: WPARAM, lparam: LPARAM) -
     unsafe { CallNextHookEx(std::ptr::null_mut(), code, wparam, lparam) }
 }
 
+/// The click still reaches what is under the pointer.
+fn report_press(message: &MSG) {
+    let mut point = POINT {
+        x: low(message.lParam),
+        y: low(message.lParam >> 16),
+    };
+    match message.message {
+        WM_LBUTTONDOWN | WM_MBUTTONDOWN | WM_RBUTTONDOWN => {
+            // SAFETY: `point` is a live POINT. A window that is gone is refused.
+            if unsafe { ClientToScreen(message.hwnd, &mut point) } == 0 {
+                return;
+            }
+        }
+        // These are in screen coordinates.
+        WM_NCLBUTTONDOWN | WM_POINTERDOWN => {}
+        _ => return,
+    }
+    // SAFETY: GetAncestor accepts any window handle.
+    let root = unsafe { GetAncestor(message.hwnd, GA_ROOT) };
+    if !root.is_null() && root == WINDOW.get() {
+        let point = to_view(point);
+        command(Command::Pressed(point.x, point.y));
+    }
+}
+
 /// SAFETY: Called by Windows with a valid window and message only.
 unsafe extern "system" fn observe(
     window: HWND,
@@ -99,7 +137,7 @@ unsafe extern "system" fn observe(
 ) -> LRESULT {
     // Nothing here can panic: values are only converted and queued.
     match message {
-        WM_RBUTTONUP => {
+        WM_RBUTTONUP | WM_MBUTTONDOWN | WM_MBUTTONUP => {
             let mut point = POINT {
                 x: low(lparam),
                 y: low(lparam >> 16),
@@ -107,7 +145,11 @@ unsafe extern "system" fn observe(
             // SAFETY: `point` is a live POINT and `window` is valid here.
             if unsafe { ClientToScreen(window, &mut point) } != 0 {
                 let point = to_view(point);
-                command(Command::Context(point.x, point.y));
+                command(if message == WM_RBUTTONUP {
+                    Command::Context(point.x, point.y)
+                } else {
+                    Command::Middle(point.x, point.y, message == WM_MBUTTONDOWN)
+                });
             }
         }
         WM_CONTEXTMENU if lparam == -1 => command(Command::Context(KEYBOARD, KEYBOARD)),

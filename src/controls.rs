@@ -7,7 +7,8 @@ use cef::*;
 
 use crate::{
     core::{
-        Choice, Command, Field, Key, Page, Popup, Section, Session, TabAct, Theme, VaultAct, Zoom,
+        Choice, Command, Favicon, Field, Key, Page, Popup, Section, Session, TabAct, Theme,
+        VaultAct, Zoom,
     },
     ui::command,
     vault::Secret,
@@ -881,6 +882,62 @@ impl Controls {
         self.tabs.fill();
     }
 
+    /// The tab under a point of the screen, unless a panel covers the window.
+    /// It can be the open page of a favourite, under its tile.
+    pub fn tab_at(&self, session: &Session, x: i32, y: i32) -> Option<u64> {
+        if self.popups.borrow().modal() || self.sidebar.is_visible() == 0 {
+            return None;
+        }
+        self.tabs.at(x, y).or_else(|| {
+            let mut pages = session.tabs.iter().filter(|tab| !tab.listed());
+            let tab = pages.find(|tab| {
+                self.tile_of(tab)
+                    .is_some_and(|bounds| contains(&bounds, x, y))
+            })?;
+            Some(tab.id)
+        })
+    }
+
+    /// Where the tile of a favourite is on the screen, from its page.
+    fn tile_of(&self, tab: &crate::core::Tab) -> Option<Rect> {
+        let command = Command::OpenFavorite(tab.favorite.clone());
+        let button = self.bars.borrow().surfaces[TILES].button_for(&command)?;
+        Some(button.bounds_in_screen())
+    }
+
+    /// What the check of the sidebar aims at.
+    #[cfg(feature = "tab-smoke")]
+    pub fn places(&self, session: &Session) -> Vec<(String, Rect)> {
+        let bars = self.bars.borrow();
+        let tiles = session.tiles().filter_map(|page| {
+            let command = Command::OpenFavorite(page.url.clone());
+            let button = bars.surfaces[TILES].button_for(&command)?;
+            Some((format!("tile {}", page.url), button.bounds_in_screen()))
+        });
+        let rows = session.workspace_tabs().filter_map(|tab| {
+            let bounds = self.tabs.row_of(tab.id)?;
+            Some((format!("tab {}", tab.id), bounds))
+        });
+        let content = [("page".to_owned(), self.content.bounds_in_screen())];
+        tiles.chain(rows).chain(content).collect()
+    }
+
+    /// Whether a point of the screen is inside the open panel.
+    pub fn in_panel(&self, x: i32, y: i32) -> bool {
+        let popups = self.popups.borrow();
+        popups
+            .surface()
+            .is_some_and(|surface| contains(&surface.panel.bounds_in_screen(), x, y))
+    }
+
+    /// Whether the keyboard is in a field outside the open panel.
+    pub fn typing_elsewhere(&self, window: &Window) -> bool {
+        let popups = self.popups.borrow();
+        let inside = popups.surface().is_some_and(Surface::has_focus);
+        let focused = window.focused_view();
+        !inside && focused.is_some_and(|view| view.as_textfield().is_some())
+    }
+
     /// Gives the keyboard back to the open panel.
     pub fn keep_keyboard(&self) {
         if let Some(surface) = self.popups.borrow().surface() {
@@ -981,11 +1038,11 @@ impl Controls {
 
     /// What a right click at a point of the screen is about.
     pub fn context_at(&self, session: &Session, x: i32, y: i32) -> Option<Context> {
+        if let Some(tab) = self.tab_at(session, x, y) {
+            return Some(Context::Tab(tab));
+        }
         if self.popups.borrow().modal() || self.sidebar.is_visible() == 0 {
             return None;
-        }
-        if let Some(tab) = self.tabs.at(x, y) {
-            return Some(Context::Tab(tab));
         }
         let bars = self.bars.borrow();
         session
@@ -1010,7 +1067,14 @@ impl Controls {
     ) {
         let point = point
             .map(|(x, y)| Point { x, y })
-            .or_else(|| self.tabs.place_of(tab));
+            .or_else(|| self.tabs.place_of(tab))
+            .or_else(|| {
+                let bounds = self.tile_of(session.tabs.iter().find(|t| t.id == tab)?)?;
+                Some(Point {
+                    x: bounds.x,
+                    y: bounds.y + bounds.height,
+                })
+            });
         if let (Some(entries), Some(point)) = (menus::for_tab(session, tab, sleeping), point) {
             menus::show(window, entries, point, MenuAnchorPosition::TOPLEFT);
         }
