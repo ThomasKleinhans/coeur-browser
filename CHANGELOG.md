@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.4.1
+
+**Security warning:** the engine is still Chromium 158.0.8127.108, without the security fixes Chrome published in December 2026, several of them critical. No stable CEF build has all of them yet. Visit only sites you trust and do not use Coeur for banking, email or other sensitive accounts. Try the password module with a test account, not with your real passwords.
+
+- Tabs, favourites, history and suggestions show the icon of each site instead of the first letter of its name. The letter stays for a site without an icon, and until you have visited a favourite once with this version. The icons are kept on this PC, protected for your Windows account. Private tabs keep their own badge and leave no icon behind.
+- A favourite of the sidebar now has a page of its own, outside the tabs. It opens in any workspace, as you left it. Once opened it stays loaded, so it comes back at once. Closing it with Ctrl+W or a middle click unloads it and leaves the favourite in place.
+- One click is enough while the address bar is open. It closes the list and does what you clicked on.
+- A middle click on a tab closes it.
+
 ## 0.4.0
 
 **Security warning:** the engine is still Chromium 158.0.8127.108, without the security fixes Chrome published in December 2026, several of them critical. No stable CEF build has all of them yet. Visit only sites you trust and do not use Coeur for banking, email or other sensitive accounts. Try the password module with a test account, not with your real passwords.
