@@ -28,7 +28,8 @@ from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 
 EMAIL, MASTER, TURNS = "jo@example.com", "made-up master 1", 600_000
 STORED, SENT, CHANGED = "stored-secret-1", "sent-secret-2", "changed-secret-3"
-SECRETS = [MASTER, STORED, SENT, CHANGED, "typed-secret-4", "remote-secret-5"]
+SECRETS = [MASTER, STORED, SENT, CHANGED, "typed-secret-4", "remote-secret-5", "typed-secret-6",
+           "typed-secret-7", "typed-secret-8", "made-up-key-9", "4111 1111 1111 1111"]
 
 # The page builds its texts backwards, so that no cached copy holds them.
 LOGIN = """<!doctype html><title>Login</title><h1>Login</h1>
@@ -47,6 +48,24 @@ if (sends) setTimeout(() => {
 </script>"""
 FRAME = """<!doctype html><title>Frame</title><h1>Another site</h1>
 <iframe src="http://127.0.0.1:%d/login?inside" width="500" height="300"></iframe>"""
+
+
+# The card has the names of the standard, the address only words around its fields.
+PAY = """<!doctype html><title>Pay</title><h1>Pay</h1><form>FIELDS</form>FRAME<script>
+const all = [...document.querySelectorAll("input, select")];
+let last;
+addEventListener("input", () => { clearTimeout(last); last = setTimeout(async () => {
+  await fetch("/report", {method: "POST", body: JSON.stringify([location.search.slice(1), ...all.map(e => e.value)])});
+  document.title = "Filled";
+}, 200); });
+</script>"""
+CARD = """<input autocomplete="cc-name"><input autocomplete="cc-number"><select autocomplete="cc-exp-month">
+<option value="">Month<option value="3">March<option value="4">April</select>
+<input name="cardExpiry" placeholder="MM / YY"><input type="password" name="cvv"><input name="search" placeholder="Search">"""
+ADDRESS = """<label>Pr\u00e9nom <input id="a"></label><label>Nom de famille <input id="b"></label>
+<label>Adresse e-mail <input id="c"></label><label>Adresse <input id="d"></label><label>Code postal <input id="e"></label>
+<label>Ville <input id="f"></label><label>Pays <select id="g"><option>Belgique<option>France</select></label>
+<input name="phone" value="typed before"><input type="password" name="pass">"""
 
 
 def b64(data):
@@ -87,7 +106,7 @@ class Account:
         sha1 = rsa_padding.OAEP(rsa_padding.MGF1(hashes.SHA1()), hashes.SHA1(), None)
         self.wrapped = "4." + b64(private.public_key().encrypt(self.org, sha1))
         self.revision, self.tokens, self.refresh = now(), set(), None
-        self.ciphers = {}
+        self.ciphers, self.folders = {}, []
         self.add("Made-up site", f"http://127.0.0.1:{port}/login", STORED)
         for index in range(300):
             self.add(f"Other {index}", f"https://other-{index}.example/", f"unused-{index}")
@@ -111,7 +130,7 @@ class Account:
         return {"object": "sync", "profile": {
             "id": "user-1", "email": EMAIL, "key": self.sealed, "privateKey": self.private,
             "organizations": [{"id": "org-1", "name": "Home", "key": self.wrapped}]},
-            "folders": [], "ciphers": list(self.ciphers.values()),
+            "folders": self.folders, "ciphers": list(self.ciphers.values()),
             "collections": [{"id": "col-1", "organizationId": "org-1", "name": seal(self.org, "Us two"),
                              "readOnly": False, "hidePasswords": False}]}
 
@@ -120,7 +139,7 @@ class Account:
         found = []
         for item in self.ciphers.values():
             key = self.org if item["organizationId"] else self.key
-            sealed = item["login"].get("password")
+            sealed = (item.get("login") or {}).get("password")
             if sealed and unseal(key, sealed) == password:
                 found.append(item)
         return found
@@ -159,12 +178,21 @@ class Handler(http.server.BaseHTTPRequestHandler):
         elif path == "/login":
             sends = {"new": ["ana@example.com"[::-1], SENT[::-1]], "changed": [EMAIL[::-1], CHANGED[::-1]]}
             self.reply(LOGIN.replace("SENDS", json.dumps(sends)), kind="text/html")
+        elif path == "/pay":
+            card, frame = self.path.endswith("?card"), ""
+            if card:
+                frame = f'<iframe src="http://localhost:{server.server_port}/pay?inside" width="500"></iframe>'
+            fields = ADDRESS if self.path.endswith("?address") else CARD
+            self.reply(PAY.replace("FIELDS", fields).replace("FRAME", frame), kind="text/html; charset=utf-8")
+        elif path == "/aliases/api/alias/random/new":
+            server.aliases.append((self.headers.get("Authentication"), json.loads(body)))
+            self.reply({"alias": "made.up@alias.example"}, 201)
         elif path == "/frame":
             self.reply(FRAME % server.server_port, kind="text/html")
         else:
             self.reply("<!doctype html><title>Welcome</title>Welcome", kind="text/html")
 
-    do_GET = do_POST = do_PUT = serve
+    do_GET = do_POST = do_PUT = do_DELETE = serve
 
     def vault(self, path, body):
         account = self.server.account
@@ -192,6 +220,19 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.reply(str(account.revision))
         if path == "/api/sync":
             return self.reply(account.sync())
+        if path.startswith("/api/folders"):
+            known = path.removeprefix("/api/folders").strip("/")
+            account.folders = [folder for folder in account.folders if folder["id"] != known]
+            account.revision = now()
+            if self.command == "DELETE":
+                for item in account.ciphers.values():
+                    if item["folderId"] == known:
+                        item["folderId"] = None
+                return self.reply("")
+            folder = {"id": known or str(uuid.uuid4()), "name": json.loads(body)["name"], "object": "folder"}
+            self.server.folders.append(folder)
+            account.folders.append(folder)
+            return self.reply(folder)
         parts = path.removeprefix("/api/ciphers").strip("/").split("/")
         data = json.loads(body) if body else {}
         if parts == [""] and self.command == "POST":
@@ -205,6 +246,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.reply("")
         if act == "restore":
             old["deletedDate"], account.revision = None, now()
+            return self.reply(old)
+        if act == "partial":
+            assert set(data) == {"folderId", "favorite"}, data
+            old.update(data)
+            old["revisionDate"] = account.revision = now()
             return self.reply(old)
         if act == "share":
             return self.reply(account.store(known, data["cipher"], data["collectionIds"]))
@@ -223,6 +269,7 @@ class Server(http.server.ThreadingHTTPServer):
         super().__init__(("127.0.0.1", 0), Handler)
         self.account = Account(self.server_port)
         self.asked, self.reports, self.down, self.marks = [], [], False, {}
+        self.aliases, self.folders = [], []
 
     def handle_error(self, *_):
         pass
@@ -246,7 +293,8 @@ class Server(http.server.ThreadingHTTPServer):
 
 def run(exe, mode, profile, server, timeout):
     env = dict(os.environ, COEUR_BROWSER_PROFILE=str(profile), COEUR_BROWSER_TAB_SMOKE=mode,
-               COEUR_BROWSER_URL=f"http://127.0.0.1:{server.server_port}/start")
+               COEUR_BROWSER_URL=f"http://127.0.0.1:{server.server_port}/start",
+               COEUR_BROWSER_ALIASES=f"http://127.0.0.1:{server.server_port}/aliases")
     app = subprocess.Popen([exe], env=env)
     try:
         code = app.wait(timeout)
@@ -296,6 +344,29 @@ def compare(exe, profile, server, rounds=3):
         shutil.rmtree(absent, ignore_errors=True)
 
 
+def more(server):
+    """What the third run left on the server and gave to the pages."""
+    account, key = server.account, server.account.key
+    [folder] = server.folders
+    assert unseal(key, folder["name"]) == "Bills" and not account.folders
+    items = {unseal(key, i["name"]): i for i in account.ciphers.values() if not i["organizationId"]}
+    assert items["Made-up site"]["favorite"] and items["Made-up site"]["folderId"] is None
+    card = items["Renamed card"]
+    assert card["type"] == 3 and unseal(key, card["card"]["number"]) == "4111 1111 1111 1111"
+    assert unseal(key, card["notes"]) == "First line\nSecond line"
+    [field] = card["fields"]
+    assert (field["type"], unseal(key, field["value"])) == (1, "typed-secret-7")
+    assert items["Home"]["type"] == 4 and unseal(key, items["Home"]["identity"]["ssn"]) == "typed-secret-8"
+    paid = {report[0]: report[1:] for report in server.reports}
+    assert paid["card"] == ["Jo Martin", "4111111111111111", "4", "04/30", "987", ""], paid["card"]
+    assert paid["address"] == ["Jo", "Martin", EMAIL, "1 Garden Street", "75000", "Paris", "France",
+                               "typed before", ""], paid["address"]
+    assert "inside" not in paid, "a frame of another site got the card"
+    assert server.aliases == [("made-up-key-9", {"note": "https://alias.example"})], server.aliases
+    [login] = account.find("typed-secret-6")
+    assert unseal(key, login["login"]["username"]) == "made.up@alias.example"
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--exe", required=True)
@@ -332,6 +403,9 @@ def main():
         assert server.reports[-1] == ["restart", EMAIL, CHANGED], server.reports[-1]
         assert ("POST", "/vault/identity/connect/token") in [entry[:2] for entry in server.asked]
 
+        run(args.exe, "passwords-more", profile, server, args.timeout)
+        more(server)
+
         for method, path, body, headers in server.asked:
             text = body.decode() + json.dumps(headers)
             assert not [s for s in SECRETS if s in text or s.replace(" ", "+") in text], (method, path)
@@ -348,7 +422,8 @@ def main():
     finally:
         server.shutdown()
         shutil.rmtree(profile, ignore_errors=True)
-    print("PASS passwords: sign-in, forms, saving, sharing, bin, lock, no server, module off, restart")
+    print("PASS passwords: sign-in, forms, saving, sharing, bin, lock, no server, module off, restart,"
+          " folders, other items, cards and addresses in pages, aliases, PIN")
 
 
 if __name__ == "__main__":

@@ -175,7 +175,7 @@ pub(in super::super) fn address(
         Some(Icon::Search),
         Entry {
             field: Field::Address,
-            hint: "Search or enter an address",
+            hint: "Search or enter an address".into(),
             text: status.open.initial.clone().unwrap_or_default(),
             select: true,
             fill: look.ground,
@@ -217,7 +217,7 @@ pub(in super::super) fn palette(
         Some(Icon::Search),
         Entry {
             field: Field::Palette,
-            hint: "Search tabs, favourites, history and commands",
+            hint: "Search tabs, favourites, history and commands".into(),
             text: status.open.initial.clone().unwrap_or_default(),
             select: true,
             fill: look.field,

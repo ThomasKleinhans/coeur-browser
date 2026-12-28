@@ -105,7 +105,18 @@ pub enum VaultField {
     Name,
     User,
     Site,
-    Notes,
+    /// Of a card or an identity, in the order of `Kind::parts`.
+    Part(usize),
+    FieldName(usize),
+    FieldValue(usize),
+    /// One line of the notes.
+    Note(usize),
+    Folder,
+    /// Where a service makes email addresses.
+    Domain,
+    /// Read when used, like the first three.
+    Pin,
+    AliasKey,
 }
 
 impl Field {
@@ -113,7 +124,13 @@ impl Field {
     pub fn secret(self) -> bool {
         matches!(
             self,
-            Self::Vault(VaultField::Master | VaultField::Code | VaultField::Password)
+            Self::Vault(
+                VaultField::Master
+                    | VaultField::Code
+                    | VaultField::Password
+                    | VaultField::Pin
+                    | VaultField::AliasKey
+            )
         )
     }
 }
@@ -135,6 +152,10 @@ pub enum Choice {
     Permission(Permission),
     /// When the vault locks.
     Lock,
+    /// Which items the list shows.
+    Shelf,
+    /// The folder of the open item.
+    Folder,
 }
 
 /// What can be done to one tab, selected or not.

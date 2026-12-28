@@ -533,6 +533,7 @@ impl Shell {
             Message::Vault(turn, news) => self.vault_news(turn, news),
             Message::ForgetCopy(number) => self.copy_expired(number),
             Message::Browser(id, Event::Form(form)) => self.form_seen(id, form),
+            Message::Browser(id, Event::Details(filled)) => self.details_filled(id, filled),
             Message::Browser(
                 id,
                 Event::Login {

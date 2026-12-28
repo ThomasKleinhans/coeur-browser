@@ -101,7 +101,7 @@ BUILD = ("Set-Location '{folder}'; [Environment]::CurrentDirectory = '{folder}';
          "Add-Type -OutputAssembly reader.dll -ReferencedAssemblies UIAutomationClient, UIAutomationTypes, "
          "WindowsBase, '{folder}\\uia.dll' -TypeDefinition (Get-Content -Raw reader.cs)")
 # What has to be heard when a view appears without the focus on a named control.
-VIEWS = 49
+VIEWS = 55
 # A page that asks for a permission waits while another window hides it, and only
 # one window at a time has the keyboard.
 ALONE = [[21], [31, 32, 33, 34]]

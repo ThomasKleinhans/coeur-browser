@@ -141,8 +141,12 @@ pub(super) fn show(
     Some(())
 }
 
-pub(super) fn choices(session: &Session, choice: crate::core::Choice) -> Vec<Entry> {
-    let (names, current) = screens::choices(session, choice);
+pub(super) fn choices(
+    session: &Session,
+    desk: Option<&crate::vault::Desk>,
+    choice: crate::core::Choice,
+) -> Vec<Entry> {
+    let (names, current) = screens::choices(session, desk, choice);
     names
         .into_iter()
         .enumerate()
@@ -245,7 +249,7 @@ mod tests {
             crate::core::Choice::Memory,
             crate::core::Choice::Loaded,
         ] {
-            let on = choices(&session, choice)
+            let on = choices(&session, None, choice)
                 .iter()
                 .filter(|e| {
                     matches!(

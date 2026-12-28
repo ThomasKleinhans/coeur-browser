@@ -34,7 +34,13 @@ fn keeps_panel(command: &Command) -> bool {
             | MinimizeWindow
             | MaximizeWindow
             | CloseWindow
-            | Vault(VaultAct::Unlock | VaultAct::Confirm)
+            | Vault(
+                VaultAct::Unlock
+                    | VaultAct::UnlockPin
+                    | VaultAct::UnlockHello
+                    | VaultAct::UseMaster
+                    | VaultAct::Confirm
+            )
     )
 }
 
@@ -280,7 +286,11 @@ impl Shell {
                     self.focus_page();
                 }
             }
-            Choose(choice) => self.controls.choose(&self.window, &self.session, choice),
+            Choose(choice) => {
+                let desk = self.desk.as_ref();
+                self.controls
+                    .choose(&self.window, &self.session, desk, choice);
+            }
             Chosen(choice, index) => self.chosen(choice, index),
             Context(x, y) => self.context(x, y),
 
@@ -756,6 +766,16 @@ impl Shell {
             Choice::Idle => limits.idle_minutes = pick(Limits::IDLE, limits.idle_minutes),
             Choice::Memory => limits.memory_gb = pick(Limits::MEMORY, limits.memory_gb),
             Choice::Loaded => limits.loaded = pick(Limits::LOADED, limits.loaded),
+            Choice::Shelf => {
+                if let Some(desk) = &mut self.desk
+                    && let Some((_, only)) = desk.shelves().into_iter().nth(index)
+                {
+                    desk.only = only;
+                    self.open.older = 0;
+                }
+                return;
+            }
+            Choice::Folder => return self.move_item(index),
             Choice::Lock => {
                 let minutes = &mut self.session.passwords.lock_minutes;
                 *minutes = pick(Passwords::LOCKS, *minutes);

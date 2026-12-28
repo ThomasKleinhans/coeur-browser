@@ -1,6 +1,6 @@
 //! What the password module shows: its state, without any native view.
 use super::*;
-use crate::core::{Id, VaultAct};
+use crate::core::{Id, VaultAct, VaultField};
 use std::{
     cell::RefCell,
     collections::HashSet,
@@ -27,6 +27,20 @@ pub enum View {
     /// None for a new item.
     Edit(Option<String>),
     Share(String),
+    Folders,
+    Pin,
+    Alias,
+}
+
+/// What the list shows.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub enum Only {
+    #[default]
+    All,
+    Favourites,
+    Kind(Kind),
+    /// None for the items without a folder.
+    Folder(Option<String>),
 }
 
 /// A login just used in a page, that could be saved.
@@ -57,6 +71,21 @@ pub struct Desk {
     pub detail: Option<Detail>,
     pub shown: Vec<usize>,
     pub draft: Draft,
+    pub only: Only,
+    /// Name of a folder, or domain of the email addresses, as it is typed.
+    pub text: String,
+    /// The folder that gets another name.
+    pub folder: Option<String>,
+    /// The folder about to be removed.
+    pub sure: Option<String>,
+    pub service: Service,
+    /// Takes the focus when it appears.
+    pub focus: Option<VaultField>,
+    /// Opens the locked vault with a short code.
+    pub pin: Option<Pin>,
+    pub tries: u32,
+    /// The user prefers the master password this time.
+    pub master: bool,
     /// Changes when the secret fields take another text than the one typed.
     pub fresh: u32,
     /// The password of the editor is on show.
@@ -101,12 +130,93 @@ impl Desk {
     }
 
     pub fn open(&mut self, vault: Arc<Vault>) {
-        if !matches!(self.stage, Stage::Open(_)) {
+        let first = !matches!(self.stage, Stage::Open(_));
+        if first {
             self.used = Some(Instant::now());
+            self.tries = 0;
         }
         self.stage = Stage::Open(vault);
+        if first {
+            self.prepare();
+        }
+        if let (Only::Folder(Some(id)), Some(vault)) = (&self.only, self.vault())
+            && !vault.folders.iter().any(|folder| folder.id == *id)
+        {
+            self.only = Only::All;
+        }
         self.count.take();
         self.refresh();
+    }
+
+    /// The lock keeps only what opens the vault again.
+    pub fn locked(&self) -> (Option<Pin>, u32) {
+        let pin = self.vault().map_or(&self.pin, |vault| &vault.pin);
+        (pin.clone(), self.tries)
+    }
+
+    /// Whether the locked vault asks for the short code.
+    pub fn asks_pin(&self) -> bool {
+        self.pin.is_some() && !self.master
+    }
+
+    /// One more wrong code. The last one leaves only the master password.
+    pub fn wrong_pin(&mut self) {
+        self.tries += 1;
+        if self.tries >= Pin::TRIES {
+            self.pin = None;
+            self.trouble = Some("Too many wrong PINs. Use your master password.".to_owned());
+        }
+    }
+
+    /// Fills in the fields of the settings of the vault.
+    fn prepare(&mut self) {
+        self.text.clear();
+        if let (View::Alias, Stage::Open(vault)) = (&self.view, &self.stage) {
+            self.service = vault.account.alias.service;
+            self.text.clone_from(&vault.account.alias.domain);
+        }
+    }
+
+    /// What the list can be narrowed to.
+    pub fn shelves(&self) -> Vec<(String, Only)> {
+        let mut shelves = vec![
+            ("All items".to_owned(), Only::All),
+            ("Favourites".to_owned(), Only::Favourites),
+            ("Logins".to_owned(), Only::Kind(Kind::Login)),
+            ("Cards".to_owned(), Only::Kind(Kind::Card)),
+            ("Identities".to_owned(), Only::Kind(Kind::Identity)),
+            ("Notes".to_owned(), Only::Kind(Kind::Note)),
+        ];
+        let folders = self.vault().map_or(&[][..], |vault| &vault.folders);
+        for folder in folders {
+            shelves.push((
+                format!("Folder: {}", folder.name),
+                Only::Folder(Some(folder.id.clone())),
+            ));
+        }
+        if !folders.is_empty() {
+            shelves.push(("Without a folder".to_owned(), Only::Folder(None)));
+        }
+        shelves
+    }
+
+    pub fn on_shelf(&self, entry: &Entry) -> bool {
+        match &self.only {
+            Only::All => true,
+            Only::Favourites => entry.favourite,
+            Only::Kind(kind) => entry.kind == *kind,
+            Only::Folder(folder) => entry.folder == *folder,
+        }
+    }
+
+    /// The folders an item can go to, by identifier and name.
+    pub fn folders(&self) -> Vec<(Option<String>, String)> {
+        let mut folders = vec![(None, "No folder".to_owned())];
+        if let Some(vault) = self.vault() {
+            let named = |folder: &Folder| (Some(folder.id.clone()), folder.name.clone());
+            folders.extend(vault.folders.iter().map(named));
+        }
+        folders
     }
 
     /// Reads the open item again. One that is gone closes.
@@ -128,14 +238,19 @@ impl Desk {
         self.detail = None;
         self.clear = false;
         self.fresh += 1;
-        if !matches!(view, View::Edit(_)) {
-            self.draft = Draft::default();
+        self.draft = Draft::new(Kind::Login);
+        if let Only::Folder(folder) = &self.only {
+            self.draft.folder.clone_from(folder);
         }
+        self.focus = None;
+        self.folder = None;
+        self.sure = None;
         if !matches!(&view, View::Item(id) | View::Edit(Some(id)) if Some(id) == self.cleared.as_ref())
         {
             self.cleared = None;
         }
         self.view = view;
+        self.prepare();
         self.refresh();
     }
 
@@ -290,10 +405,51 @@ mod tests {
     }
 
     #[test]
+    fn the_list_is_narrowed_to_a_folder_a_kind_or_the_favourites() {
+        let mut desk = desk();
+        let mut shown = |only| {
+            desk.only = only;
+            let vault = desk.vault().unwrap();
+            let ids = vault.entries.iter().filter(|entry| desk.on_shelf(entry));
+            ids.map(|entry| entry.id.clone()).collect::<Vec<_>>()
+        };
+        assert_eq!(shown(Only::All).len(), 7);
+        assert_eq!(shown(Only::Favourites), ["item-3"]);
+        assert_eq!(shown(Only::Kind(Kind::Card)), ["item-6"]);
+        assert_eq!(shown(Only::Folder(Some("folder-0".into()))), ["item-0"]);
+        assert_eq!(shown(Only::Folder(None)).len(), 6);
+        let shelves = desk.shelves();
+        assert_eq!(shelves.len(), 6 + 2 + 1);
+        // A folder that is gone shows everything again.
+        desk.only = Only::Folder(Some("gone".into()));
+        desk.open(Arc::new(samples::some().unwrap()));
+        assert_eq!(desk.only, Only::All);
+    }
+
+    #[test]
+    fn a_few_wrong_codes_leave_only_the_master_password() {
+        let mut desk = Desk::new(true);
+        let mut vault = samples::some().unwrap();
+        vault.set_pin(Some("2580")).unwrap();
+        desk.open(Arc::new(vault));
+        let mut locked = Desk::new(true);
+        (locked.pin, locked.tries) = desk.locked();
+        assert!(locked.asks_pin());
+        for _ in 1..Pin::TRIES {
+            locked.wrong_pin();
+            assert!(locked.asks_pin());
+        }
+        // Locking again gives no new tries.
+        assert_eq!(locked.locked().1, Pin::TRIES - 1);
+        locked.wrong_pin();
+        assert!(!locked.asks_pin() && locked.locked().0.is_none());
+    }
+
+    #[test]
     fn an_open_item_follows_the_vault() {
         let mut desk = desk();
         desk.show(View::Item("item-0".into()));
-        assert_eq!(desk.detail.as_ref().unwrap().rows.len(), 2);
+        assert_eq!(desk.detail.as_ref().unwrap().rows.len(), 5);
         desk.cleared = Some("item-0".into());
         desk.show(View::Edit(Some("item-0".into())));
         assert!(desk.cleared.is_some());

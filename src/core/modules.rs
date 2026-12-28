@@ -54,6 +54,9 @@ pub struct Passwords {
     pub fill_off: bool,
     #[serde(default)]
     pub offer_off: bool,
+    /// Windows Hello can open the vault.
+    #[serde(default)]
+    pub hello: bool,
     /// Origins whose logins are never offered for saving.
     #[serde(default)]
     pub never: Vec<String>,
@@ -71,6 +74,7 @@ impl Default for Passwords {
             lock_minutes: LOCK,
             fill_off: false,
             offer_off: false,
+            hello: false,
             never: Vec::new(),
         }
     }
@@ -114,6 +118,33 @@ pub enum VaultAct {
     Sync,
     Show(crate::vault::View),
     New,
+    /// Starts the new item again, as another kind.
+    Kind(crate::vault::Kind),
+    /// A new field of this type.
+    AddField(u8),
+    DropField(usize),
+    /// Turns a field on or off.
+    Tick(usize),
+    /// A new line in the notes, after this one.
+    AddLine(usize),
+    Favourite(String),
+    /// Gives a folder another name, or none to stop.
+    Rename(Option<String>),
+    SaveFolder,
+    /// Asks before the folder is removed.
+    AskDrop(String),
+    DropFolder(String),
+    UnlockPin,
+    UnlockHello,
+    /// The master password, although a PIN is set.
+    UseMaster,
+    SetPin,
+    DropPin,
+    Hello(bool),
+    Service(crate::vault::Service),
+    SaveAlias,
+    /// Makes an address for the login being edited.
+    Alias,
     /// Which of the servers the sign-in is for.
     Server(usize),
     Reveal(usize),

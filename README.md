@@ -183,7 +183,19 @@ generate, copy, share, and move to the bin. To share, create an organization on
 the Bitwarden website and invite the other person, then use **Share…** on an item.
 To move from LastPass or another manager, import its file on the Bitwarden website.
 
-The vault locks after an hour without use, or when Coeur closes. Private tabs are
+The key in the top bar also lists your cards and identities. Choose one to fill in a
+payment or an address. Coeur never does this by itself, and leaves alone what you
+have typed. The card also goes to the frames of common payment services, such as
+Stripe or Adyen, but not to other frames.
+
+While you add a login, **New alias** makes an email address for that site. By
+default it adds a tag to your address. **Settings > Modules > Passwords** can use
+SimpleLogin, addy.io, Firefox Relay or Fastmail instead, with an account and an API
+key of your own.
+
+The vault locks after an hour without use, or when Coeur closes. The same settings
+page can replace the master password with a PIN, until Coeur closes, or with Windows
+Hello. Private tabs are
 never filled in without a click. AI assistants have no access. See the
 [decision and its limits](docs/adr/0021-passwords.md#limits).
 

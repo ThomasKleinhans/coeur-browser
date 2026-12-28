@@ -1,9 +1,11 @@
 //! An account of Bitwarden: its server, what is kept of it on this PC, and the
 //! requests made for it. Everything here runs on the thread of a job.
 use super::{
+    alias,
     crypto::{self, Kdf, Key, Master, Private, Secret},
     items::{self, Entry, Keys},
     net::{self, Failure},
+    quick::{Hello, Pin, Refusal},
 };
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use serde::{Deserialize, Serialize};
@@ -118,6 +120,11 @@ pub enum Trouble {
     Disk,
     /// Changed elsewhere since the last synchronisation.
     Outdated,
+    WrongPin,
+    /// Windows Hello did not open the vault.
+    Hello(&'static str),
+    /// A service that makes email addresses, and what it answered.
+    Alias(&'static str, String),
 }
 
 impl Trouble {
@@ -135,6 +142,13 @@ impl Trouble {
             Self::Unsupported(what) => return format!("Coeur cannot open this account: {what}."),
             Self::Disk => "The passwords could not be kept on this PC. Check the free disk space.",
             Self::Outdated => "This item was changed on another device. Try again.",
+            Self::WrongPin => "This is not your PIN. Try again.",
+            Self::Hello(text) => text,
+            Self::Alias(name, text) => {
+                return format!(
+                    "{name} made no address: {text}. Check it in Settings > Modules > Passwords."
+                );
+            }
         }
         .to_owned()
     }
@@ -149,6 +163,20 @@ impl From<Failure> for Trouble {
     }
 }
 
+impl From<Refusal> for Trouble {
+    fn from(refusal: Refusal) -> Self {
+        Self::Hello(match refusal {
+            Refusal::Missing => {
+                "Windows Hello is not available. Set it up in the settings of Windows, under Accounts > Sign-in options."
+            }
+            Refusal::Cancelled => "Windows Hello was cancelled.",
+            Refusal::Changed => {
+                "Windows Hello changed on this PC. Use your master password, then turn Windows Hello off and on again."
+            }
+        })
+    }
+}
+
 type Done<T> = Result<T, Trouble>;
 const STRANGE: Trouble = Trouble::Unsupported("the server gave an unexpected answer");
 
@@ -157,6 +185,13 @@ pub struct Org {
     pub id: String,
     pub name: String,
     key: String,
+}
+
+/// A folder of the user. Its name is encrypted, except in `Vault::folders`.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+pub struct Folder {
+    pub id: String,
+    pub name: String,
 }
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -183,10 +218,20 @@ pub struct Account {
     private: Option<String>,
     pub orgs: Vec<Org>,
     pub collections: Vec<Collection>,
+    #[serde(default)]
+    folders: Vec<Folder>,
     pub items: Vec<Box<RawValue>>,
     revision: String,
     /// In seconds since 1970.
     pub synced: u64,
+    /// The short code, encrypted with the key of the vault: it helps nobody who
+    /// has not opened the vault.
+    #[serde(default)]
+    pin: Option<String>,
+    #[serde(default)]
+    hello: Option<Hello>,
+    #[serde(default)]
+    pub alias: alias::Choice,
 }
 
 #[derive(Clone)]
@@ -203,6 +248,10 @@ pub struct Vault {
     pub entries: Vec<Entry>,
     /// Items that this version cannot open.
     pub skipped: usize,
+    /// By name.
+    pub folders: Vec<Folder>,
+    /// Opens the vault again with a short code, until Coeur closes.
+    pub pin: Option<Pin>,
     access: Option<Access>,
 }
 
@@ -402,6 +451,10 @@ pub fn prove(mut waiting: Waiting, code: Option<(Proof, &str)>) -> Done<SignIn> 
             items: Vec::new(),
             revision: String::new(),
             synced: 0,
+            folders: Vec::new(),
+            pin: None,
+            hello: None,
+            alias: alias::Choice::default(),
         };
         let vault = download(account, access, |account| {
             waiting.key.open_key(&account.key)
@@ -531,6 +584,8 @@ struct Sync {
     profile: Profile,
     #[serde(default)]
     collections: Option<Vec<SyncCollection>>,
+    #[serde(default)]
+    folders: Option<Vec<Folder>>,
     ciphers: Vec<Box<RawValue>>,
     #[serde(rename = "userDecryption")]
     decryption: Option<Decryption>,
@@ -609,6 +664,7 @@ fn fetch(account: &mut Account, access: &Access) -> Done<()> {
             writable: collection.read_only != Some(true),
         })
         .collect();
+    account.folders = sync.folders.unwrap_or_default();
     account.items = sync.ciphers;
     account.revision = String::from_utf8(revision).unwrap_or_default();
     account.synced = crate::core::now();
@@ -633,10 +689,27 @@ fn keys(account: &Account, user: Key) -> Keys {
     Keys { user, orgs }
 }
 
+fn folders(account: &Account, user: &Key) -> Vec<Folder> {
+    let mut folders: Vec<Folder> = account
+        .folders
+        .iter()
+        .filter_map(|folder| {
+            Some(Folder {
+                id: folder.id.clone(),
+                name: crate::core::clean_label(&user.text(&folder.name)?, 60),
+            })
+        })
+        .collect();
+    folders.sort_by_cached_key(|folder| folder.name.to_lowercase());
+    folders
+}
+
 fn opened(account: Account, user: Key, access: Option<Access>) -> Vault {
     let keys = keys(&account, user);
     let (entries, skipped) = items::index(&account.items, &keys);
     Vault {
+        folders: folders(&account, &keys.user),
+        pin: None,
         account,
         keys,
         entries,
@@ -659,15 +732,46 @@ fn download(
     Ok(opened(account, user, Some(access)))
 }
 
+/// Removes the key of Windows Hello of a file that is being erased.
+pub(super) fn forget_hello(file: &[u8]) {
+    if let Some(hello) = account_of(file).ok().and_then(|account| account.hello) {
+        hello.forget();
+    }
+}
+
+fn kept(profile: &Path) -> Done<Account> {
+    account_of(&fs::read(profile.join(FILE)).map_err(|_| Trouble::Disk)?)
+}
+
+fn account_of(bytes: &[u8]) -> Done<Account> {
+    let bytes = Zeroizing::new(crate::storage::unprotect(bytes).map_err(|_| Trouble::Disk)?);
+    serde_json::from_slice(&bytes).map_err(|_| Trouble::Disk)
+}
+
 /// Opens what is kept on this PC. Works without a connection.
 pub fn unlock(profile: &Path, password: &str) -> Done<Vault> {
-    let bytes = fs::read(profile.join(FILE)).map_err(|_| Trouble::Disk)?;
-    let bytes = Zeroizing::new(crate::storage::unprotect(&bytes).map_err(|_| Trouble::Disk)?);
-    let account: Account = serde_json::from_slice(&bytes).map_err(|_| Trouble::Disk)?;
+    let account = kept(profile)?;
     let user = Master::new(password, &account.email, &account.kdf)
         .and_then(|master| master.stretched()?.open_key(&account.key))
         .ok_or(Trouble::WrongPassword)?;
-    Ok(opened(account, user, None))
+    let mut vault = opened(account, user, None);
+    vault.prepare_pin();
+    Ok(vault)
+}
+
+pub fn unlock_with_pin(profile: &Path, pin: Pin, code: &str) -> Done<Vault> {
+    let user = pin.open(code).ok_or(Trouble::WrongPin)?;
+    let mut vault = opened(kept(profile)?, user, None);
+    vault.pin = Some(pin);
+    Ok(vault)
+}
+
+pub fn unlock_with_hello(profile: &Path) -> Done<Vault> {
+    let account = kept(profile)?;
+    let user = account.hello.as_ref().ok_or(Refusal::Missing)?.open()?;
+    let mut vault = opened(account, user, None);
+    vault.prepare_pin();
+    Ok(vault)
 }
 
 impl Vault {
@@ -714,8 +818,127 @@ impl Vault {
             self.access = None;
             return Err(Trouble::SignInAgain);
         }
+        let pin = self.pin.take();
         *self = opened(account, user, Some(access));
+        self.pin = pin;
         Ok(())
+    }
+
+    /// Makes the short code of the user work until Coeur closes.
+    fn prepare_pin(&mut self) {
+        let code = self.account.pin.as_ref();
+        self.pin = code
+            .and_then(|sealed| self.keys.user.text(sealed))
+            .and_then(|code| {
+                Pin::new(
+                    &code,
+                    &self.account.email,
+                    &self.account.kdf,
+                    &self.keys.user,
+                )
+            });
+    }
+
+    pub fn set_pin(&mut self, code: Option<&str>) -> Done<()> {
+        self.account.pin = code.and_then(|code| self.keys.user.encrypt(code.as_bytes()));
+        self.prepare_pin();
+        if self.pin.is_some() == code.is_some() {
+            Ok(())
+        } else {
+            Err(Trouble::Unsupported("Windows refused the encryption"))
+        }
+    }
+
+    pub fn set_hello(&mut self, on: bool) -> Done<()> {
+        let new = on.then(|| Hello::new(&self.keys.user)).transpose()?;
+        if let Some(old) = std::mem::replace(&mut self.account.hello, new) {
+            old.forget();
+        }
+        Ok(())
+    }
+
+    /// Which of the short code and Windows Hello are set.
+    pub fn quick(&self) -> (bool, bool) {
+        (self.account.pin.is_some(), self.account.hello.is_some())
+    }
+
+    /// Without a key, the one known for the same service stays.
+    pub fn set_alias(&mut self, service: alias::Service, domain: String, key: &str) -> Done<()> {
+        let old = &self.account.alias;
+        let key = if key.is_empty() {
+            old.key.clone().filter(|_| old.service == service)
+        } else {
+            self.keys.user.encrypt(key.as_bytes())
+        };
+        self.account.alias = alias::Choice {
+            service,
+            domain,
+            key,
+        };
+        Ok(())
+    }
+
+    pub fn alias_ready(&self) -> bool {
+        self.account.alias.service == alias::Service::Tag || self.account.alias.key.is_some()
+    }
+
+    pub fn alias(&self, site: &str) -> Done<String> {
+        let choice = &self.account.alias;
+        let key = choice.key.as_ref().and_then(|key| self.keys.user.text(key));
+        alias::make(choice, key, &self.account.email, site)
+    }
+
+    /// Changes what belongs to the user alone, even for an item of somebody else.
+    pub fn mark(&mut self, id: &str, folder: Option<&str>, favourite: bool) -> Done<()> {
+        let body = json!({ "folderId": folder, "favorite": favourite });
+        let access = self.access()?;
+        let path = format!("/ciphers/{id}/partial");
+        authorized(&self.account, &access, "PUT", &path, Some(&body))?;
+        let raw = self.raw(id).ok_or(Trouble::Outdated)?;
+        let mut item = read(raw.get().as_bytes());
+        item["folderId"] = folder.into();
+        item["favorite"] = favourite.into();
+        self.take(Some(id), item.to_string().as_bytes())?;
+        Ok(())
+    }
+
+    /// Creates a folder, or gives it another name.
+    pub fn save_folder(&mut self, id: Option<&str>, name: &str) -> Done<()> {
+        let sealed = self.keys.user.encrypt(name.as_bytes()).ok_or(STRANGE)?;
+        let body = json!({ "name": sealed });
+        let access = self.access()?;
+        let (method, path) = match id {
+            Some(id) => ("PUT", format!("/folders/{id}")),
+            None => ("POST", "/folders".to_owned()),
+        };
+        let answer = authorized(&self.account, &access, method, &path, Some(&body))?;
+        let new = serde_json::from_slice::<Folder>(&answer).map_err(|_| STRANGE)?;
+        self.account.folders.retain(|folder| folder.id != new.id);
+        self.account.folders.push(new);
+        self.folders = folders(&self.account, &self.keys.user);
+        Ok(())
+    }
+
+    /// The items of the folder stay, without a folder.
+    pub fn drop_folder(&mut self, id: &str) -> Done<()> {
+        let access = self.access()?;
+        let path = format!("/folders/{id}");
+        authorized(&self.account, &access, "DELETE", &path, None)?;
+        self.account.folders.retain(|folder| folder.id != id);
+        self.folders.retain(|folder| folder.id != id);
+        for raw in &mut self.account.items {
+            let mut item = read(raw.get().as_bytes());
+            if item.get("folderId").and_then(Value::as_str) == Some(id) {
+                item["folderId"] = Value::Null;
+                *raw = serde_json::value::to_raw_value(&item).map_err(|_| STRANGE)?;
+            }
+        }
+        (self.entries, self.skipped) = items::index(&self.account.items, &self.keys);
+        Ok(())
+    }
+
+    pub fn keys(&self) -> &Keys {
+        &self.keys
     }
 
     pub fn raw(&self, id: &str) -> Option<&RawValue> {
@@ -860,12 +1083,27 @@ pub mod samples {
                 name: shared("Us two").unwrap_or_default(),
                 writable: true,
             }],
+            folders: ["Garden", "Travel"]
+                .iter()
+                .enumerate()
+                .filter_map(|(index, name)| {
+                    Some(Folder {
+                        id: format!("folder-{index}"),
+                        name: keys.user.encrypt(name.as_bytes())?,
+                    })
+                })
+                .collect(),
+            pin: None,
+            hello: None,
+            alias: alias::Choice::default(),
             items,
             revision: String::new(),
             synced: crate::core::now(),
         };
         let (entries, skipped) = items::index(&account.items, &keys);
         Vault {
+            folders: folders(&account, &keys.user),
+            pin: None,
             account,
             keys,
             entries,
@@ -881,7 +1119,6 @@ pub mod samples {
             user: Key::fresh()?,
             orgs: HashMap::from([("org-1".to_owned(), Key::fresh()?)]),
         };
-        let own = |text: &str| Zeroizing::new(text.to_owned());
         let mut list = Vec::new();
         for (index, (name, site)) in [
             ("Garden shop", "https://shop.example/login"),
@@ -892,19 +1129,25 @@ pub mod samples {
         .into_iter()
         .enumerate()
         {
-            let draft = items::Draft {
-                name: own(name),
-                user: own("jo@example.com"),
-                password: own("made-up-password"),
-                site: own(site),
-                notes: own(if index == 0 {
-                    "First line\nSecond line"
-                } else {
-                    ""
-                }),
-            };
+            let password = Zeroizing::new("made-up-password".to_owned());
+            let mut draft = items::Draft::login(name, "jo@example.com", password, site);
+            if index == 0 {
+                draft.write_notes("First line\nSecond line");
+                draft.folder = Some("folder-0".to_owned());
+                for (kind, name, value) in [
+                    (0, "Customer number", "20417"),
+                    (1, "Safe", "made-up-field"),
+                    (2, "Newsletter", "true"),
+                ] {
+                    let mut field = items::Custom::new(kind);
+                    field.name = Zeroizing::new(name.to_owned());
+                    field.value = Zeroizing::new(value.to_owned());
+                    draft.fields.push(field);
+                }
+            }
             let mut item = items::save(None, &draft, &keys, "", 0)?;
             item["id"] = format!("item-{index}").into();
+            item["favorite"] = (index == 3).into();
             if index == 1 {
                 item["reprompt"] = 1.into();
             }
@@ -921,6 +1164,47 @@ pub mod samples {
             "notes": keys.user.encrypt(b"Ask Ana")?}),
         );
         list.push(json!({"id": "item-5", "type": 9, "name": "7.unknown"}));
+        for (id, kind, name, parts) in [
+            (
+                "item-6",
+                items::Kind::Card,
+                "Everyday card",
+                vec!["Jo Martin", "Visa", "4111111111111111", "4", "2030", "123"],
+            ),
+            (
+                "item-7",
+                items::Kind::Identity,
+                "Home address",
+                vec![
+                    "",
+                    "Jo",
+                    "",
+                    "Martin",
+                    "",
+                    "",
+                    "jo@example.com",
+                    "0100000000",
+                    "1 Garden Street",
+                    "",
+                    "",
+                    "75000",
+                    "Paris",
+                    "",
+                    "FR",
+                    "",
+                    "",
+                ],
+            ),
+        ] {
+            let mut draft = items::Draft::new(kind);
+            draft.name = Zeroizing::new(name.to_owned());
+            for (place, text) in draft.parts.iter_mut().zip(parts) {
+                *place = Zeroizing::new(text.to_owned());
+            }
+            let mut item = items::save(None, &draft, &keys, "", 0)?;
+            item["id"] = id.into();
+            list.push(item);
+        }
         Some(vault(list, keys))
     }
 
@@ -978,7 +1262,7 @@ mod tests {
         let again: Account =
             serde_json::from_slice(&crate::storage::unprotect(&bytes).unwrap()).unwrap();
         assert_eq!(again.items.len(), vault.account.items.len());
-        assert_eq!((vault.entries.len(), vault.skipped), (5, 1));
+        assert_eq!((vault.entries.len(), vault.skipped), (7, 1));
         assert_eq!(vault.places()[0].name, "Home, Us two");
     }
 

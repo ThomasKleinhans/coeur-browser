@@ -369,7 +369,7 @@ pub(in super::super) fn workspace(
         None,
         Entry {
             field: Field::SpaceName,
-            hint: "Workspace name",
+            hint: "Workspace name".into(),
             text: open.name.clone(),
             select: true,
             fill: look.field,

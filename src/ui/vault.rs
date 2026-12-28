@@ -5,7 +5,10 @@ use crate::{
     clipboard,
     core::{Added, Field, Module, Page, Section, VaultAct, VaultField},
     engine::Form,
-    vault::{self, Desk, Done, Draft, Job, News, Secret, Stage, Trouble, View},
+    vault::{
+        self, Custom, Desk, Done, Draft, Job, Kind, News, Pin, Secret, Service, Stage, Trouble,
+        View,
+    },
 };
 use std::time::{Duration, Instant};
 use zeroize::Zeroizing;
@@ -18,6 +21,7 @@ const LATER: i64 = 2500;
 /// A sign-in that takes longer than this is not offered for saving.
 const PATIENCE: Duration = Duration::from_secs(60);
 const STALE: u64 = 5 * 60;
+const NO_FIELDS: &str = "No field for this was found on the page. You can copy it from Passwords.";
 
 /// What is known of the login form of a page.
 #[derive(Default)]
@@ -34,6 +38,8 @@ pub(super) struct Forms {
     asked: bool,
     /// The user asked for the fill that is under way.
     wanted: bool,
+    /// Frames that did not say yet whether they took a card or an address.
+    details: usize,
 }
 
 struct Sent {
@@ -116,11 +122,15 @@ impl Shell {
     /// Makes or drops everything the module needs, as the settings say.
     pub(super) fn set_desk(&mut self) {
         self.forget_copy();
-        self.desk = self
-            .session
-            .passwords
-            .on()
-            .then(|| Desk::new(self.has_account()));
+        // The short code outlives the lock, but not the account nor the module.
+        let kept = self.desk.as_ref().map(Desk::locked).unwrap_or_default();
+        self.desk = self.session.passwords.on().then(|| {
+            let mut desk = Desk::new(self.has_account());
+            if matches!(desk.stage, Stage::Locked) {
+                (desk.pin, desk.tries) = kept;
+            }
+            desk
+        });
         for page in self.live.values_mut() {
             page.forms.sent = None;
         }
@@ -142,6 +152,7 @@ impl Shell {
         let erased = crate::profile_path().is_some_and(|profile| vault::erase(&profile).is_ok());
         if erased {
             self.session.passwords.account.clear();
+            self.session.passwords.hello = false;
         } else {
             self.say("The account could not be removed. Check access to the profile folder.");
         }
@@ -195,6 +206,16 @@ impl Shell {
                 | Share(..)
                 | Confirm
                 | Keep
+                | Favourite(_)
+                | SaveFolder
+                | DropFolder(_)
+                | UnlockPin
+                | UnlockHello
+                | SetPin
+                | DropPin
+                | Hello(_)
+                | SaveAlias
+                | Alias
         );
         if works && desk.busy {
             // A synchronisation is short. What was asked comes right after.
@@ -258,6 +279,146 @@ impl Shell {
                     self.complain("Enter your master password.");
                 } else {
                     self.start(Job::Unlock(password));
+                }
+            }
+            UnlockPin => {
+                let code = self.read_field(VaultField::Pin, true);
+                let pin = self.desk.as_ref().and_then(|desk| desk.pin.clone());
+                match pin {
+                    Some(pin) if !code.is_empty() => self.start(Job::UnlockPin(pin, code)),
+                    _ => self.complain("Enter your PIN."),
+                }
+            }
+            UnlockHello => self.start(Job::UnlockHello),
+            UseMaster => {
+                desk.master = true;
+                desk.trouble = None;
+            }
+            SetPin => {
+                let code = self.read_field(VaultField::Pin, true);
+                if code.chars().count() < Pin::SHORTEST {
+                    let text = format!("Choose at least {} characters.", Pin::SHORTEST);
+                    self.complain(&text);
+                } else if let Some(vault) = vault {
+                    self.start(Job::SetPin(vault, Some(code)));
+                }
+            }
+            DropPin => {
+                if let Some(vault) = vault {
+                    self.start(Job::SetPin(vault, None));
+                }
+            }
+            Hello(on) => match vault {
+                Some(vault) => self.start(Job::SetHello(vault, on)),
+                None => self.say("Unlock your passwords first."),
+            },
+            Service(service) => {
+                desk.service = service;
+                desk.trouble = None;
+                desk.fresh += 1;
+            }
+            SaveAlias => {
+                let key = self.read_field(VaultField::AliasKey, false);
+                let key = Zeroizing::new(key.trim().to_owned());
+                let Some(desk) = &self.desk else { return };
+                let service = desk.service;
+                let domain = desk.text.trim().to_owned();
+                let Some(vault) = vault else { return };
+                let known = vault.account.alias.service == service && vault.alias_ready();
+                // It goes in a header, which has no line breaks.
+                if key.contains(|c: char| !c.is_ascii_graphic()) {
+                    self.complain("This is not an API key.");
+                } else if service != self::Service::Tag && key.is_empty() && !known {
+                    self.complain("Enter the API key of the service.");
+                } else if service == self::Service::Addy && !domain.contains('.') {
+                    self.complain("Enter the domain where addy.io makes your aliases.");
+                } else {
+                    self.start(Job::SetAlias(vault, service, domain, key));
+                }
+            }
+            Alias => {
+                self.keep_typed();
+                if let (Some(vault), Some(desk)) = (vault, &self.desk) {
+                    let site = desk.draft.site.trim();
+                    let site = core::origin(site)
+                        .or_else(|| core::origin(&format!("https://{site}")))
+                        .unwrap_or_default();
+                    self.start(Job::Alias(vault, site));
+                }
+            }
+            Kind(kind) => {
+                let (name, folder) = (desk.draft.name.clone(), desk.draft.folder.clone());
+                desk.draft = Draft {
+                    name,
+                    folder,
+                    ..Draft::new(kind)
+                };
+                desk.trouble = None;
+                desk.fresh += 1;
+            }
+            AddField(kind) => {
+                self.keep_typed();
+                if let Some(desk) = &mut self.desk {
+                    desk.focus = Some(VaultField::FieldName(desk.draft.fields.len()));
+                    desk.draft.fields.push(Custom::new(kind));
+                }
+            }
+            DropField(index) => {
+                self.keep_typed();
+                if let Some(desk) = &mut self.desk
+                    && index < desk.draft.fields.len()
+                {
+                    desk.draft.fields.remove(index);
+                }
+            }
+            Tick(index) => {
+                if let Some(field) = desk.draft.fields.get_mut(index) {
+                    let on = !field.on();
+                    field.value = Zeroizing::new(on.to_string());
+                }
+            }
+            AddLine(index) => {
+                self.keep_typed();
+                if let Some(desk) = &mut self.desk
+                    && let Some(lines) = &mut desk.draft.notes
+                    && lines.len() < Draft::LINES
+                {
+                    let next = (index + 1).min(lines.len());
+                    lines.insert(next, Secret::default());
+                    desk.focus = Some(VaultField::Note(next));
+                }
+            }
+            Favourite(id) => {
+                if let Some(vault) = vault
+                    && let Some(entry) = vault.entry(&id)
+                {
+                    let (folder, on) = (entry.folder.clone(), !entry.favourite);
+                    self.start(Job::Mark(vault, id, folder, on));
+                }
+            }
+            Rename(id) => {
+                let folders = vault.iter().flat_map(|vault| &vault.folders);
+                let name = folders
+                    .filter(|folder| Some(&folder.id) == id.as_ref())
+                    .map(|folder| folder.name.clone())
+                    .next();
+                desk.show(View::Folders);
+                desk.focus = name.is_some().then_some(VaultField::Folder);
+                desk.text = name.unwrap_or_default();
+                desk.folder = id;
+            }
+            SaveFolder => {
+                let (id, name) = (desk.folder.clone(), desk.text.trim().to_owned());
+                if name.is_empty() {
+                    self.complain("Enter a name for the folder.");
+                } else if let Some(vault) = vault {
+                    self.start(Job::Folder(vault, id, Some(name)));
+                }
+            }
+            AskDrop(id) => desk.sure = Some(id),
+            DropFolder(id) => {
+                if let Some(vault) = vault {
+                    self.start(Job::Folder(vault, Some(id), None));
                 }
             }
             Confirm => {
@@ -384,10 +545,12 @@ impl Shell {
             Save => {
                 let password = self.read_field(VaultField::Password, false);
                 let Some(desk) = &mut self.desk else { return };
-                let (View::Edit(id), Some(vault)) = (desk.view.clone(), vault) else {
+                let (View::Edit(id), Some(held)) = (desk.view.clone(), vault) else {
                     return;
                 };
-                desk.draft.password = password;
+                if desk.draft.kind == vault::Kind::Login {
+                    desk.draft.password = password;
+                }
                 if desk.draft.name.trim().is_empty() {
                     let name = site(&desk.draft.site);
                     desk.draft.name = if name.is_empty() {
@@ -397,10 +560,10 @@ impl Shell {
                     };
                 }
                 if desk.draft.name.trim().is_empty() {
-                    return self.complain("Give this login a name or a website.");
+                    return self.complain("Give this item a name.");
                 }
                 let draft = desk.draft.clone();
-                self.start(Job::Save(vault, id, draft));
+                self.start(Job::Save(held, id, draft));
             }
             Bin(id) => {
                 if let Some(vault) = vault {
@@ -450,13 +613,10 @@ impl Shell {
                         password: offer.password,
                         ..draft
                     },
-                    None => Draft {
-                        name: Zeroizing::new(site(&offer.site)),
-                        user: Zeroizing::new(offer.user),
-                        password: offer.password,
-                        site: Zeroizing::new(offer.site),
-                        notes: Secret::default(),
-                    },
+                    None => {
+                        let name = site(&offer.site);
+                        Draft::login(&name, &offer.user, offer.password, &offer.site)
+                    }
                 };
                 self.start(Job::Save(vault, offer.update, draft));
             }
@@ -475,6 +635,32 @@ impl Shell {
                 let url = format!("{}{path}", server.web());
                 self.apply(Command::OpenSaved(url));
             }
+        }
+    }
+
+    /// Notes the password being typed, before the fields are written again.
+    fn keep_typed(&mut self) {
+        let typed = self
+            .controls
+            .read(Field::Vault(VaultField::Password), false);
+        if let Some(desk) = &mut self.desk {
+            if let Some(password) = typed {
+                desk.draft.password = password;
+            }
+            desk.fresh += 1;
+        }
+    }
+
+    /// Puts the open item in one of the folders of the list.
+    pub(super) fn move_item(&mut self, index: usize) {
+        let Some(desk) = &self.desk else { return };
+        let folder = desk.folders().into_iter().nth(index);
+        if let (View::Item(id), Some(vault), Some((folder, _)), false) =
+            (&desk.view, desk.vault(), folder, desk.busy)
+            && let Some(entry) = vault.entry(id)
+        {
+            let job = Job::Mark(vault.clone(), id.clone(), folder, entry.favourite);
+            self.start(job);
         }
     }
 
@@ -568,8 +754,24 @@ impl Shell {
                 }
             }
             News::Failed(trouble) => {
-                desk.fresh += 1;
+                // A login may be under way in the editor.
+                let editing = matches!((&desk.stage, &desk.view), (Stage::Open(_), View::Edit(_)));
+                if !editing {
+                    desk.fresh += 1;
+                }
                 desk.trouble = Some(trouble.words());
+                if trouble == Trouble::WrongPin {
+                    desk.wrong_pin();
+                }
+            }
+            News::Alias(address) => {
+                if matches!(desk.view, View::Edit(_)) && desk.draft.kind == Kind::Login {
+                    self.keep_typed();
+                    if let Some(desk) = &mut self.desk {
+                        desk.draft.user = Zeroizing::new(address);
+                    }
+                    self.say("Alias made. Save the login to keep it.");
+                }
             }
             News::Vault(new, done) => self.vault_changed(Arc::from(new), done),
         }
@@ -589,6 +791,7 @@ impl Shell {
         let first = desk.vault().is_none();
         self.session.passwords.account =
             format!("{}, {}", new.account.email, new.account.server.name());
+        self.session.passwords.hello = new.quick().1;
         desk.open(new);
         match done {
             Ok(Done::Opened) => {
@@ -627,6 +830,20 @@ impl Shell {
                 self.message("Moved to the bin.".to_owned(), Some(("Undo", back)));
             }
             Ok(Done::Binned(id, true)) => desk.show(View::Item(id)),
+            Ok(Done::Marked) => {}
+            Ok(Done::Foldered) => {
+                if desk.view == View::Folders {
+                    desk.show(View::Folders);
+                }
+            }
+            Ok(Done::Kept(text)) => {
+                if matches!(desk.view, View::Pin | View::Alias) {
+                    desk.show(View::List);
+                    self.open.page = Some(Page::Settings(Section::Passwords));
+                    self.to_page.set(true);
+                }
+                self.say(text);
+            }
             Ok(Done::Shared) => {
                 if let View::Share(id) = desk.view.clone() {
                     desk.show(View::Item(id));
@@ -683,15 +900,39 @@ impl Shell {
             return;
         }
         let Some(desk) = &mut self.desk else { return };
-        let text = Zeroizing::new(text);
+        let mut text = Zeroizing::new(text);
+        desk.focus = None;
+        let own = match field {
+            VaultField::Part(index) => desk.draft.parts.get_mut(index),
+            VaultField::FieldName(index) => desk
+                .draft
+                .fields
+                .get_mut(index)
+                .map(|field| &mut field.name),
+            VaultField::FieldValue(index) => desk
+                .draft
+                .fields
+                .get_mut(index)
+                .map(|field| &mut field.value),
+            VaultField::Note(index) => desk
+                .draft
+                .notes
+                .as_mut()
+                .and_then(|lines| lines.get_mut(index)),
+            _ => None,
+        };
+        if let Some(own) = own {
+            std::mem::swap(own, &mut text);
+            return;
+        }
         match field {
             VaultField::Server => desk.address = text.to_string(),
             VaultField::Email => desk.email = text.trim().to_owned(),
             VaultField::Name => desk.draft.name = text,
             VaultField::User => desk.draft.user = text,
             VaultField::Site => desk.draft.site = text,
-            VaultField::Notes => desk.draft.notes = text,
-            VaultField::Filter | VaultField::Master | VaultField::Code | VaultField::Password => {}
+            VaultField::Folder | VaultField::Domain => desk.text = text.to_string(),
+            _ => {}
         }
     }
 
@@ -702,7 +943,12 @@ impl Shell {
             (VaultField::Filter, _) => return None,
             (_, Stage::SignedOut) => VaultAct::SignIn,
             (_, Stage::Code(_)) => VaultAct::Prove,
+            (VaultField::Pin, Stage::Locked) => VaultAct::UnlockPin,
             (_, Stage::Locked) => VaultAct::Unlock,
+            (VaultField::Pin, _) => VaultAct::SetPin,
+            (VaultField::Folder, _) => VaultAct::SaveFolder,
+            (VaultField::Domain | VaultField::AliasKey, _) => VaultAct::SaveAlias,
+            (VaultField::Note(index), _) => VaultAct::AddLine(index),
             (VaultField::Master, _) => VaultAct::Confirm,
             _ => VaultAct::Save,
         };
@@ -839,6 +1085,10 @@ impl Shell {
     fn fill(&mut self, id: &str, wanted: bool) {
         let url = self.session.active().url.clone();
         let Some(desk) = &self.desk else { return };
+        let known = desk.vault().and_then(|vault| vault.entry(id));
+        if known.is_some_and(|entry| entry.kind != Kind::Login) {
+            return self.fill_details(id, &url);
+        }
         let entry = desk
             .matches(&url)
             .into_iter()
@@ -855,6 +1105,53 @@ impl Shell {
         {
             page.forms.wanted = wanted;
             engine::fill_login(&browser, &origin, &user, &password, wanted);
+        }
+    }
+
+    /// Fills in a card or an address, always at the request of the user.
+    fn fill_details(&mut self, id: &str, url: &str) {
+        let Some(vault) = self.desk.as_ref().and_then(|desk| desk.vault()) else {
+            return;
+        };
+        let (Some(entry), Some(raw)) = (vault.entry(id), vault.raw(id)) else {
+            return;
+        };
+        let card = entry.kind == Kind::Card;
+        let details = vault::form(raw, vault.keys()).unwrap_or_default();
+        self.open.page = None;
+        self.to_page.set(true);
+        let Some(origin) = core::origin(url).filter(|_| vault::safe_page(url)) else {
+            return self.say("This page is not secure, so nothing was filled in.");
+        };
+        let page = self.live.get_mut(&self.session.active);
+        let asked = page.map_or(0, |page| {
+            let browser = page.view.browser();
+            let asked = browser.map_or(0, |browser| {
+                engine::fill_details(&browser, &origin, &details, card)
+            });
+            page.forms.details = asked;
+            asked
+        });
+        if asked == 0 {
+            self.say(NO_FIELDS);
+        }
+    }
+
+    /// One frame has answered. Only when none took anything is there a problem.
+    pub(super) fn details_filled(&mut self, id: Id, filled: bool) {
+        let Some(page) = self.live.get_mut(&id) else {
+            return;
+        };
+        if page.forms.details == 0 {
+            return;
+        }
+        page.forms.details -= 1;
+        page.activity.typed |= filled;
+        if filled {
+            page.forms.details = 0;
+        } else if page.forms.details == 0 {
+            self.say(NO_FIELDS);
+            self.paint();
         }
     }
 

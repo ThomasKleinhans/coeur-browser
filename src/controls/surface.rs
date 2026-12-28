@@ -245,11 +245,17 @@ impl Surface {
             {
                 fill.set(entry.fill);
                 field.set_background_color(entry.fill);
+                if before.hint != entry.hint {
+                    label(field, &entry.hint);
+                }
                 if before.hidden != entry.hidden {
                     field.set_password_input(i32::from(entry.hidden));
                 }
                 if before.fresh != entry.fresh {
                     refill(field, &entry.text);
+                }
+                if entry.select && !before.select {
+                    field.request_focus();
                 }
             }
             (
@@ -443,14 +449,19 @@ fn text_entry(entry: &Entry, fill: &Rc<Cell<u32>>) -> Option<Textfield> {
         UI_FONT
     };
     field.set_font_list(Some(&CefString::from(font)));
-    field.set_placeholder_text(Some(&CefString::from(entry.hint)));
-    field.set_accessible_name(Some(&CefString::from(entry.hint)));
+    label(&field, &entry.hint);
     field.set_background_color(entry.fill);
     if entry.hidden {
         field.set_password_input(1);
     }
     field.set_text(Some(&CefString::from(entry.text.as_str())));
     Some(field)
+}
+
+/// What an empty field shows, and what a screen reader says.
+fn label(field: &Textfield, hint: &str) {
+    field.set_placeholder_text(Some(&CefString::from(hint)));
+    field.set_accessible_name(Some(&CefString::from(hint)));
 }
 
 /// Undo must not bring back what the field held.

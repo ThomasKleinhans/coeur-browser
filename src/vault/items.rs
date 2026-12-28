@@ -39,11 +39,78 @@ impl Kind {
         }
     }
 
+    pub const EDITABLE: [Self; 4] = [Self::Login, Self::Card, Self::Identity, Self::Note];
+
     /// Whether Coeur can change it. The others are changed in Bitwarden.
     pub fn editable(self) -> bool {
-        self == Self::Login
+        self != Self::Other
+    }
+
+    fn number(self) -> u8 {
+        match self {
+            Self::Login => 1,
+            Self::Note => 2,
+            Self::Card => 3,
+            Self::Identity => 4,
+            Self::Other => 0,
+        }
+    }
+
+    /// The part of an item where its own fields are, and these fields.
+    fn part(self) -> Option<(&'static str, &'static [Shown])> {
+        match self {
+            Self::Login => Some(("login", &LOGIN)),
+            Self::Card => Some(("card", &CARD)),
+            Self::Identity => Some(("identity", &IDENTITY)),
+            Self::Note | Self::Other => None,
+        }
+    }
+
+    /// The fields of a card or an identity in the editor, in the order of
+    /// `Draft::parts`.
+    pub fn parts(self) -> &'static [Shown] {
+        match self {
+            Self::Card => &CARD,
+            Self::Identity => &IDENTITY,
+            _ => &[],
+        }
     }
 }
+
+/// Name of a field, its label, and whether it is hidden at first.
+pub type Shown = (&'static str, &'static str, bool);
+
+const CARD: [Shown; 6] = [
+    ("cardholderName", "Name on the card", false),
+    ("brand", "Brand", false),
+    ("number", "Number", true),
+    ("expMonth", "Expires, month", false),
+    ("expYear", "Expires, year", false),
+    ("code", "Security code", true),
+];
+const IDENTITY: [Shown; 17] = [
+    ("title", "Title", false),
+    ("firstName", "First name", false),
+    ("middleName", "Middle name", false),
+    ("lastName", "Last name", false),
+    ("username", "Username", false),
+    ("company", "Company", false),
+    ("email", "Email", false),
+    ("phone", "Phone", false),
+    ("address1", "Address", false),
+    ("address2", "Address, line 2", false),
+    ("address3", "Address, line 3", false),
+    ("postalCode", "Postal code", false),
+    ("city", "City", false),
+    ("state", "State", false),
+    ("country", "Country", false),
+    ("ssn", "Social security number", true),
+    ("passportNumber", "Passport number", true),
+];
+const LOGIN: [Shown; 2] = [
+    ("username", "Username", false),
+    ("password", "Password", true),
+];
 
 /// An address of a login, and how it is compared with a page.
 #[derive(Clone, Debug, PartialEq)]
@@ -68,6 +135,7 @@ pub struct Entry {
     pub id: String,
     pub kind: Kind,
     pub name: String,
+    /// Who a login is for, or what tells a card or an identity from the others.
     pub user: String,
     pub sites: Vec<Site>,
     /// Organisation it is shared with.
@@ -78,6 +146,8 @@ pub struct Entry {
     /// The master password is asked again before each use.
     pub ask: bool,
     pub password: bool,
+    pub favourite: bool,
+    pub folder: Option<String>,
 }
 
 impl Drop for Entry {
@@ -108,6 +178,10 @@ struct Raw {
     key: Option<String>,
     name: Option<String>,
     login: Option<RawLogin>,
+    card: Option<RawCard>,
+    identity: Option<RawIdentity>,
+    favorite: Flag,
+    folder_id: Option<String>,
     reprompt: Option<u8>,
     edit: Flag,
     view_password: Flag,
@@ -120,6 +194,19 @@ struct RawLogin {
     username: Option<String>,
     password: Option<String>,
     uris: Option<Vec<RawSite>>,
+}
+
+#[derive(Deserialize)]
+struct RawCard {
+    brand: Option<String>,
+    number: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RawIdentity {
+    first_name: Option<String>,
+    last_name: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -174,17 +261,38 @@ fn entry(raw: &RawValue, keys: &Keys) -> Result<Option<Entry>, ()> {
             })
         })
         .collect();
+    let user = if let Some(card) = &raw.card {
+        let brand = text(card.brand.as_ref()).unwrap_or_default();
+        let number = Zeroizing::new(text(card.number.as_ref()).unwrap_or_default());
+        let last: String = number.chars().rev().take(4).collect();
+        let last: String = last.chars().rev().collect();
+        // A number this short is not a card, and would show in full.
+        if number.chars().count() > 8 {
+            format!("{brand} •••• {last}").trim().to_owned()
+        } else {
+            brand
+        }
+    } else if let Some(person) = &raw.identity {
+        let part = |sealed: &Option<String>| text(sealed.as_ref()).unwrap_or_default();
+        format!("{} {}", part(&person.first_name), part(&person.last_name))
+            .trim()
+            .to_owned()
+    } else {
+        text(login.and_then(|login| login.username.as_ref())).unwrap_or_default()
+    };
     Ok(Some(Entry {
         id: raw.id,
         kind: Kind::from_number(raw.kind),
         name,
-        user: text(login.and_then(|login| login.username.as_ref())).unwrap_or_default(),
+        user,
         sites,
         org: raw.organization_id,
         edit: raw.edit.unwrap_or(true),
         reveal: raw.view_password.unwrap_or(true),
         ask: raw.reprompt == Some(1),
         password: login.is_some_and(|login| login.password.is_some()),
+        favourite: raw.favorite == Some(true),
+        folder: raw.folder_id,
     }))
 }
 
@@ -241,47 +349,12 @@ pub fn password(raw: &RawValue, keys: &Keys) -> Option<Secret> {
     key.text(item.get("login")?.get("password")?.as_str()?)
 }
 
-/// Name of a field, its label, and whether it is hidden at first.
-type Shown = (&'static str, &'static str, bool);
-
 pub fn detail(raw: &RawValue, keys: &Keys) -> Option<Detail> {
-    const CARD: [Shown; 6] = [
-        ("cardholderName", "Name on the card", false),
-        ("brand", "Brand", false),
-        ("number", "Number", true),
-        ("expMonth", "Expires, month", false),
-        ("expYear", "Expires, year", false),
-        ("code", "Security code", true),
-    ];
-    const IDENTITY: [Shown; 17] = [
-        ("title", "Title", false),
-        ("firstName", "First name", false),
-        ("middleName", "Middle name", false),
-        ("lastName", "Last name", false),
-        ("username", "Username", false),
-        ("company", "Company", false),
-        ("email", "Email", false),
-        ("phone", "Phone", false),
-        ("address1", "Address", false),
-        ("address2", "Address, line 2", false),
-        ("address3", "Address, line 3", false),
-        ("postalCode", "Postal code", false),
-        ("city", "City", false),
-        ("state", "State", false),
-        ("country", "Country", false),
-        ("ssn", "Social security number", true),
-        ("passportNumber", "Passport number", true),
-    ];
-    const LOGIN: [Shown; 2] = [
-        ("username", "Username", false),
-        ("password", "Password", true),
-    ];
     let (item, key) = open(raw, keys)?;
     let text = |value: Option<&Value>| value.and_then(Value::as_str).and_then(|v| key.text(v));
     let mut rows = Vec::new();
-    let parts: [(&str, &[Shown]); 3] =
-        [("login", &LOGIN), ("card", &CARD), ("identity", &IDENTITY)];
-    for (part, fields) in parts {
+    let kinds = [Kind::Login, Kind::Card, Kind::Identity];
+    for (part, fields) in kinds.into_iter().filter_map(Kind::part) {
         let Some(part) = item.get(part).filter(|part| part.is_object()) else {
             continue;
         };
@@ -323,26 +396,181 @@ pub fn detail(raw: &RawValue, keys: &Keys) -> Option<Detail> {
     })
 }
 
+/// What goes in the fields of a page, by the names that HTML gives them. Never
+/// the numbers of official documents.
+pub fn form(raw: &RawValue, keys: &Keys) -> Option<Vec<(&'static str, Secret)>> {
+    const NAMES: [(&str, &str); 19] = [
+        ("cardholderName", "cc-name"),
+        ("brand", "cc-type"),
+        ("number", "cc-number"),
+        ("expMonth", "cc-exp-month"),
+        ("expYear", "cc-exp-year"),
+        ("code", "cc-csc"),
+        ("title", "honorific-prefix"),
+        ("firstName", "given-name"),
+        ("middleName", "additional-name"),
+        ("lastName", "family-name"),
+        ("company", "organization"),
+        ("email", "email"),
+        ("phone", "tel"),
+        ("address1", "address-line1"),
+        ("address2", "address-line2"),
+        ("address3", "address-line3"),
+        ("postalCode", "postal-code"),
+        ("city", "address-level2"),
+        ("state", "address-level1"),
+    ];
+    let (item, key) = open(raw, keys)?;
+    let part = item
+        .get("card")
+        .filter(|part| part.is_object())
+        .or_else(|| item.get("identity").filter(|part| part.is_object()))?;
+    let found = NAMES.iter().chain(&[("country", "country")]);
+    let found = found.filter_map(|(own, html)| {
+        let text = key.text(part.get(own)?.as_str()?)?;
+        (!text.is_empty()).then_some((*html, text))
+    });
+    Some(found.collect())
+}
+
+/// A field added by the user.
+#[derive(Clone, Default)]
+pub struct Custom {
+    pub name: Secret,
+    pub value: Secret,
+    pub kind: u8,
+    /// Its place in the item before the change.
+    old: Option<usize>,
+}
+
+impl Custom {
+    pub const TEXT: u8 = 0;
+    pub const HIDDEN: u8 = 1;
+    pub const BOOLEAN: u8 = 2;
+    /// Points at another field of the item. Kept as it is.
+    const LINKED: u8 = 3;
+
+    pub fn new(kind: u8) -> Self {
+        Self {
+            kind,
+            ..Self::default()
+        }
+    }
+
+    pub fn linked(&self) -> bool {
+        self.kind >= Self::LINKED
+    }
+
+    pub fn on(&self) -> bool {
+        self.value.as_str() == "true"
+    }
+}
+
 /// What the editor holds.
 #[derive(Clone, Default)]
 pub struct Draft {
+    pub kind: Kind,
     pub name: Secret,
     pub user: Secret,
     pub password: Secret,
     pub site: Secret,
-    pub notes: Secret,
+    /// Fields of a card or an identity, in the order of `Kind::parts`.
+    pub parts: Vec<Secret>,
+    pub fields: Vec<Custom>,
+    /// The notes, line by line. None when they are too long for the editor,
+    /// which then leaves them alone.
+    pub notes: Option<Vec<Secret>>,
+    pub folder: Option<String>,
+}
+
+/// Line breaks are written in one way, and none is left at the end.
+fn flat<'a>(lines: impl Iterator<Item = &'a str>) -> Secret {
+    let mut text = Zeroizing::new(String::new());
+    for line in lines {
+        text.push_str(line);
+        text.push('\n');
+    }
+    let end = text.trim_end().len();
+    text.truncate(end);
+    text
 }
 
 impl Draft {
+    /// More would make a page that nobody can use.
+    pub const LINES: usize = 60;
+    pub const FIELDS: usize = 40;
+
+    pub fn new(kind: Kind) -> Self {
+        Self {
+            kind,
+            parts: vec![Secret::default(); kind.parts().len()],
+            notes: Some(vec![Secret::default()]),
+            ..Self::default()
+        }
+    }
+
+    pub fn login(name: &str, user: &str, password: Secret, site: &str) -> Self {
+        let own = |text: &str| Zeroizing::new(text.to_owned());
+        Self {
+            name: own(name),
+            user: own(user),
+            password,
+            site: own(site),
+            ..Self::new(Kind::Login)
+        }
+    }
+
+    #[cfg(any(test, feature = "tab-smoke"))]
+    pub fn write_notes(&mut self, text: &str) {
+        let lines = text.lines().map(|line| Zeroizing::new(line.to_owned()));
+        self.notes = Some(lines.collect());
+    }
+
     pub fn of(entry: &Entry, raw: &RawValue, keys: &Keys) -> Option<Self> {
         let own = |text: &str| Zeroizing::new(text.to_owned());
         entry.kind.editable().then_some(())?;
+        let (item, key) = open(raw, keys)?;
+        let text = |value: Option<&Value>| {
+            value
+                .and_then(Value::as_str)
+                .and_then(|sealed| key.text(sealed))
+                .unwrap_or_default()
+        };
+        let part = entry.kind.part().and_then(|(name, _)| item.get(name));
+        let fields = item.get("fields").and_then(Value::as_array);
+        let fields = fields.into_iter().flatten().enumerate();
+        let notes = text(item.get("notes"));
+        let mut lines: Vec<Secret> = notes.lines().map(own).collect();
+        if lines.is_empty() {
+            lines.push(Secret::default());
+        }
+        let login = entry.kind == Kind::Login;
         Some(Self {
+            kind: entry.kind,
             name: own(&entry.name),
-            user: own(&entry.user),
+            user: own(if login { &entry.user } else { "" }),
             password: password(raw, keys).unwrap_or_default(),
             site: own(entry.sites.first().map_or("", |site| &site.url)),
-            notes: detail(raw, keys)?.notes,
+            parts: entry
+                .kind
+                .parts()
+                .iter()
+                .map(|(name, ..)| text(part.and_then(|part| part.get(name))))
+                .collect(),
+            fields: fields
+                .map(|(index, field)| Custom {
+                    name: text(field.get("name")),
+                    value: text(field.get("value")),
+                    kind: field
+                        .get("type")
+                        .and_then(Value::as_u64)
+                        .and_then(|kind| u8::try_from(kind).ok())
+                        .unwrap_or(Custom::LINKED),
+                    old: Some(index),
+                })
+                .collect(),
+            notes: (lines.len() <= Self::LINES).then_some(lines),
+            folder: entry.folder.clone(),
         })
     }
 }
@@ -418,7 +646,7 @@ pub fn save(
         Some(raw) => open(raw, keys)?,
         None => {
             let mut new = Map::new();
-            new.insert("type".into(), 1.into());
+            new.insert("type".into(), draft.kind.number().into());
             new.insert("favorite".into(), false.into());
             new.insert("reprompt".into(), 0.into());
             (new, keys.user.clone())
@@ -440,10 +668,64 @@ pub fn save(
         }
         key.encrypt(text.as_bytes()).map(|v| Some(v.into()))
     };
-    for (name, text) in [("name", &draft.name), ("notes", &draft.notes)] {
-        if let Some(value) = sealed(item.get(name), text)? {
-            item.insert(name.into(), value);
+    if let Some(value) = sealed(item.get("name"), &draft.name)? {
+        item.insert("name".into(), value);
+    }
+    if let Some(lines) = &draft.notes {
+        let new = flat(lines.iter().map(|line| line.as_str()));
+        if flat(current(item.get("notes")).lines()) != new
+            && let Some(value) = sealed(item.get("notes"), &new)?
+        {
+            item.insert("notes".into(), value);
         }
+    }
+    item.insert(
+        "folderId".into(),
+        draft.folder.clone().map_or(Value::Null, Value::String),
+    );
+    let old = match item.remove("fields") {
+        Some(Value::Array(fields)) => fields,
+        _ => Vec::new(),
+    };
+    let mut fields = Vec::new();
+    for field in &draft.fields {
+        let mut new = match field.old {
+            Some(index) => old.get(index)?.clone(),
+            None => json!({"type": field.kind, "name": null, "value": null, "linkedId": null}),
+        };
+        if !field.linked() {
+            for (name, text) in [("name", &field.name), ("value", &field.value)] {
+                if let Some(value) = sealed(new.get(name), text)? {
+                    new[name] = value;
+                }
+            }
+        }
+        fields.push(new);
+    }
+    item.insert("fields".into(), fields.into());
+    match draft.kind {
+        Kind::Login => {}
+        Kind::Note => {
+            if !item.get("secureNote").is_some_and(Value::is_object) {
+                item.insert("secureNote".into(), json!({"type": 0}));
+            }
+        }
+        kind => {
+            let (name, shown) = kind.part()?;
+            let mut part = match item.remove(name) {
+                Some(Value::Object(part)) => part,
+                _ => Map::new(),
+            };
+            for ((field, ..), text) in shown.iter().zip(&draft.parts) {
+                if let Some(value) = sealed(part.get(*field), text)? {
+                    part.insert((*field).into(), value);
+                }
+            }
+            item.insert(name.into(), part.into());
+        }
+    }
+    if draft.kind != Kind::Login {
+        return Some(request(item, user).into());
     }
     let mut login = match item.remove("login") {
         Some(Value::Object(login)) => login,
@@ -660,14 +942,14 @@ pub mod tests {
     }
 
     fn draft() -> Draft {
-        let own = |text: &str| Zeroizing::new(text.to_owned());
-        Draft {
-            name: own("Garden shop"),
-            user: own("jo@example.com"),
-            password: own("made-up-1"),
-            site: own("https://shop.example/login"),
-            notes: own("Ask for Ana"),
-        }
+        let mut draft = Draft::login(
+            "Garden shop",
+            "jo@example.com",
+            Zeroizing::new("made-up-1".to_owned()),
+            "https://shop.example/login",
+        );
+        draft.write_notes("Ask for Ana");
+        draft
     }
 
     /// What the server gives back for a new item.
@@ -753,6 +1035,111 @@ pub mod tests {
             json!([{"uri": "2.second", "match": 3}])
         );
         assert!(sent.get("passwordHistory").is_none());
+    }
+
+    #[test]
+    fn every_kind_is_saved_and_read_again() {
+        let keys = keys();
+        let own = |text: &str| Zeroizing::new(text.to_owned());
+        for kind in Kind::EDITABLE {
+            let mut draft = Draft::new(kind);
+            draft.name = own("Made up");
+            for (index, part) in draft.parts.iter_mut().enumerate() {
+                *part = own(&format!("value {index}"));
+            }
+            for (kind, value) in [(0, "seen"), (1, "covered"), (2, "true")] {
+                let mut field = Custom::new(kind);
+                (field.name, field.value) = (own("Mine"), own(value));
+                draft.fields.push(field);
+            }
+            draft.write_notes("one\n\nthree");
+            draft.folder = Some("folder-1".to_owned());
+            let sent = save(None, &draft, &keys, "", 0).unwrap();
+            for secret in ["Made up", "value 0", "seen", "covered", "Mine", "three"] {
+                assert!(!sent.to_string().contains(secret), "{kind:?}: {secret}");
+            }
+            let item = raw(&stored(sent));
+            let entry = index(std::slice::from_ref(&item), &keys).0.remove(0);
+            assert_eq!(
+                (entry.kind, entry.folder.as_deref()),
+                (kind, Some("folder-1"))
+            );
+            let again = Draft::of(&entry, &item, &keys).unwrap();
+            assert!(again.parts == draft.parts && again.notes == draft.notes);
+            assert_eq!(again.fields.len(), 3);
+            // Nothing is encrypted again when nothing changed.
+            let same = save(Some(&item), &again, &keys, "", 0).unwrap();
+            let before = read(item.get());
+            for part in ["name", "notes", "fields", "card", "identity", "secureNote"] {
+                assert_eq!(same[part], before[part], "{kind:?}: {part}");
+            }
+        }
+    }
+
+    fn read(text: &str) -> Value {
+        serde_json::from_str(text).unwrap()
+    }
+
+    #[test]
+    fn fields_are_removed_and_linked_ones_are_kept() {
+        let keys = keys();
+        let mut new = draft();
+        for name in ["first", "second"] {
+            let mut field = Custom::new(Custom::TEXT);
+            field.name = Zeroizing::new(name.to_owned());
+            new.fields.push(field);
+        }
+        let mut item = stored(save(None, &new, &keys, "", 0).unwrap());
+        let linked = json!({"type": 3, "name": null, "value": null, "linkedId": 101});
+        item["fields"].as_array_mut().unwrap().push(linked.clone());
+        let item = raw(&item);
+        let entry = index(std::slice::from_ref(&item), &keys).0.remove(0);
+        let mut change = Draft::of(&entry, &item, &keys).unwrap();
+        assert!(change.fields[2].linked());
+        change.fields.remove(0);
+        let sent = save(Some(&item), &change, &keys, "", 0).unwrap();
+        let before = read(item.get());
+        assert_eq!(sent["fields"], json!([before["fields"][1], linked]));
+    }
+
+    #[test]
+    fn long_notes_are_left_alone() {
+        let keys = keys();
+        let mut item = stored(save(None, &draft(), &keys, "", 0).unwrap());
+        let long = "line\n".repeat(Draft::LINES + 1);
+        item["notes"] = keys.user.encrypt(long.as_bytes()).unwrap().into();
+        let item = raw(&item);
+        let entry = index(std::slice::from_ref(&item), &keys).0.remove(0);
+        let change = Draft::of(&entry, &item, &keys).unwrap();
+        assert!(change.notes.is_none());
+        let sent = save(Some(&item), &change, &keys, "", 0).unwrap();
+        assert_eq!(sent["notes"], read(item.get())["notes"]);
+    }
+
+    #[test]
+    fn a_page_gets_no_document_number() {
+        let vault = crate::vault::samples::some().unwrap();
+        let names = |id| {
+            let details = form(vault.raw(id).unwrap(), vault.keys()).unwrap();
+            details.iter().map(|(name, _)| *name).collect::<Vec<_>>()
+        };
+        assert!(names("item-6").contains(&"cc-number"));
+        assert_eq!(
+            names("item-7"),
+            [
+                "given-name",
+                "family-name",
+                "email",
+                "tel",
+                "address-line1",
+                "postal-code",
+                "address-level2",
+                "country"
+            ]
+        );
+        assert!(form(vault.raw("item-0").unwrap(), vault.keys()).is_none());
+        let card = vault.entry("item-6").unwrap();
+        assert_eq!(card.user, "Visa •••• 1111");
     }
 
     #[test]

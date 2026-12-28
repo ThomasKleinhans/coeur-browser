@@ -17,7 +17,7 @@ use blocking::Filter;
 pub use blocking::{blocked_count, load_rules, rules_ready, set_blocking};
 use downloads::Transfers;
 pub use downloads::cancel_download;
-pub use forms::{Form, fill as fill_login, look as look_for_login};
+pub use forms::{Form, fill as fill_login, fill_details, look as look_for_login};
 pub use page_check::{Verdict, ask_frames, child_app};
 use permissions::Permissions;
 pub use permissions::{answer, forget_site};
@@ -56,6 +56,8 @@ pub enum Event {
     PermissionGone,
     /// What the page has to sign in with.
     Form(Form),
+    /// Whether a frame took something of a card or of an address.
+    Details(bool),
     /// A login the user has just sent, or only its name.
     Login {
         url: String,

@@ -3,8 +3,8 @@
 //! checks what the server and the pages received.
 use super::*;
 use crate::{
-    core::{Field, Module, Page, VaultAct, VaultField},
-    vault::{Desk, Stage, View},
+    core::{Choice, Field, Module, Page, VaultAct, VaultField},
+    vault::{Custom, Desk, Kind, Service, Stage, View},
 };
 
 const MASTER: &str = "made-up master 1";
@@ -30,6 +30,8 @@ pub(super) fn start() {
     match std::env::var("COEUR_BROWSER_TAB_SMOKE").as_deref() {
         Ok("passwords") => schedule(0, 1500),
         Ok("passwords-restart") => schedule(100, 1500),
+        // Goes on with the profile of the first two.
+        Ok("passwords-more") => schedule(300, 1500),
         // Unlocks, then leaves the browser at rest.
         Ok("passwords-rest") => schedule(200, 1500),
         _ => {}
@@ -60,13 +62,12 @@ fn tick(shell: &mut Shell, phase: u32) {
         let toast = shell.open.toast.as_ref();
         toast.is_some_and(|toast| toast.text.contains(text))
     };
-    let find = |name: &str| {
-        let entries = desk.vault().into_iter().flat_map(|vault| &vault.entries);
-        entries
-            .clone()
-            .find(|e| e.name == name)
-            .map(|e| e.id.clone())
+    let entry = |name: &str| {
+        let mut entries = desk.vault().into_iter().flat_map(|vault| &vault.entries);
+        entries.find(|e| e.name == name)
     };
+    let find = |name: &str| entry(name).map(|e| e.id.clone());
+    let folders = desk.vault().map_or(0, |vault| vault.folders.len());
     let new = find("Typed by hand").unwrap_or_default();
     let second = desk.vault().and_then(|vault| {
         let mut entries = vault.entries.iter();
@@ -186,6 +187,144 @@ fn tick(shell: &mut Shell, phase: u32) {
         203 => {
             shell.window.set_title(Some(&CefString::from("At rest")));
             return;
+        }
+        // Folders and favourites.
+        300 if loaded && locked => (vec![Show(Popup::Passwords)], 300),
+        301 => {
+            secret(shell, F::Master, MASTER);
+            (vec![act(VaultAct::Unlock)], 100)
+        }
+        302 if idle && count == 303 => {
+            let new = vec![
+                act(VaultAct::Show(View::Folders)),
+                typed(F::Folder, "Bills"),
+                act(VaultAct::SaveFolder),
+            ];
+            (new, 100)
+        }
+        303 if idle && folders == 1 => {
+            let id = find("Made-up site").unwrap_or_default();
+            (vec![act(VaultAct::Show(View::Item(id)))], 300)
+        }
+        304 => (vec![Chosen(Choice::Folder, 1)], 100),
+        305 if idle && entry("Made-up site").is_some_and(|e| e.folder.is_some()) => {
+            let id = find("Made-up site").unwrap_or_default();
+            (vec![act(VaultAct::Favourite(id))], 100)
+        }
+        // Other kinds of items, with fields and notes.
+        306 if idle && entry("Made-up site").is_some_and(|e| e.favourite) => {
+            let mut card = vec![
+                act(VaultAct::New),
+                act(VaultAct::Kind(Kind::Card)),
+                typed(F::Name, "Made-up card"),
+            ];
+            let parts = [
+                "Jo Martin",
+                "Visa",
+                "4111 1111 1111 1111",
+                "4",
+                "2030",
+                "987",
+            ];
+            for (index, text) in parts.iter().enumerate() {
+                card.push(typed(F::Part(index), text));
+            }
+            card.extend([
+                act(VaultAct::AddField(Custom::HIDDEN)),
+                typed(F::FieldName(0), "Limit"),
+                typed(F::FieldValue(0), "typed-secret-7"),
+                typed(F::Note(0), "First line"),
+                act(VaultAct::AddLine(0)),
+                typed(F::Note(1), "Second line"),
+                act(VaultAct::Save),
+            ]);
+            (card, 100)
+        }
+        307 if idle && count == 304 && matches!(desk.view, View::Item(_)) => {
+            let id = find("Made-up card").unwrap_or_default();
+            let change = vec![
+                act(VaultAct::Show(View::Edit(Some(id)))),
+                typed(F::Name, "Renamed card"),
+                act(VaultAct::Save),
+            ];
+            (change, 100)
+        }
+        308 if idle && find("Renamed card").is_some() => {
+            let mut person = vec![
+                act(VaultAct::New),
+                act(VaultAct::Kind(Kind::Identity)),
+                typed(F::Name, "Home"),
+            ];
+            for (index, text) in [
+                (1, "Jo"),
+                (3, "Martin"),
+                (6, "jo@example.com"),
+                (7, "0100000000"),
+                (8, "1 Garden Street"),
+                (11, "75000"),
+                (12, "Paris"),
+                (14, "FR"),
+                (15, "typed-secret-8"),
+            ] {
+                person.push(typed(F::Part(index), text));
+            }
+            person.push(act(VaultAct::Save));
+            (person, 100)
+        }
+        // The page of a shop, with a frame of another site.
+        309 if idle && count == 305 => (vec![ClosePage, go("pay?card")], 700),
+        310 if loaded => (vec![act(VaultAct::Fill(find("Renamed card")))], 300),
+        311 if title == "Filled" => (vec![go("pay?address")], 700),
+        312 if loaded => (vec![act(VaultAct::Fill(find("Home")))], 300),
+        // An alias from a service, while a password is being typed.
+        313 if title == "Filled" => {
+            let service = act(VaultAct::Service(Service::SimpleLogin));
+            (vec![act(VaultAct::Show(View::Alias)), service], 300)
+        }
+        314 => {
+            secret(shell, F::AliasKey, "made-up-key-9");
+            (vec![act(VaultAct::SaveAlias)], 100)
+        }
+        315 if idle && matches!(shell.open.page, Some(Page::Settings(_))) => {
+            let site = typed(F::Site, "https://alias.example/join");
+            (vec![act(VaultAct::New), site], 300)
+        }
+        316 => {
+            secret(shell, F::Password, "typed-secret-6");
+            (vec![act(VaultAct::Alias)], 100)
+        }
+        317 if idle && desk.draft.user.contains('@') => (vec![act(VaultAct::Save)], 100),
+        // A short code, then a wrong one.
+        318 if idle && count == 306 => (vec![act(VaultAct::Show(View::Pin))], 300),
+        319 => {
+            secret(shell, F::Pin, "2580");
+            (vec![act(VaultAct::SetPin)], 100)
+        }
+        320 if idle && told("PIN set") => (vec![act(VaultAct::Lock)], 300),
+        321 if locked && desk.asks_pin() => (vec![Show(Popup::Passwords)], 300),
+        322 => {
+            secret(shell, F::Pin, "0000");
+            (vec![act(VaultAct::UnlockPin)], 100)
+        }
+        323 if idle && locked && said("not your PIN") => {
+            secret(shell, F::Pin, "2580");
+            (vec![Enter(Field::Vault(F::Pin), false)], 100)
+        }
+        324 if idle && count == 306 => {
+            let id = desk.vault().and_then(|vault| vault.folders.first());
+            let id = id.map(|folder| folder.id.clone()).unwrap_or_default();
+            let drop = vec![
+                act(VaultAct::Show(View::Folders)),
+                act(VaultAct::AskDrop(id.clone())),
+                act(VaultAct::DropFolder(id)),
+            ];
+            (drop, 100)
+        }
+        325 if idle
+            && folders == 0
+            && entry("Made-up site").is_some_and(|e| e.folder.is_none() && e.favourite) =>
+        {
+            (vec![CloseWindow], 5000)
         }
         _ => {
             // What a failed run stopped at.

@@ -2,15 +2,19 @@
 //! exists while the module is off. The slow work, which is the network and the
 //! master password, runs on a thread that ends with it.
 mod account;
+mod alias;
 mod crypto;
 mod desk;
 mod items;
 mod net;
+mod quick;
 
-pub use account::{Place, Proof, Server, Trouble, Vault};
+pub use account::{Folder, Place, Proof, Server, Trouble, Vault};
+pub use alias::Service;
 pub use crypto::Secret;
 pub use desk::{Desk, Offer, Stage, View};
-pub use items::{Detail, Draft, Entry, Fit, Kind, generate, secure};
+pub use items::{Custom, Detail, Draft, Entry, Fit, Kind, form, generate, secure};
+pub use quick::Pin;
 
 #[cfg(any(test, feature = "tab-smoke"))]
 pub(crate) use account::samples;
@@ -37,6 +41,17 @@ pub enum Job {
     Save(Arc<Vault>, Option<String>, Draft),
     Bin(Arc<Vault>, String, bool),
     Share(Arc<Vault>, String, Place),
+    /// Folder and favourite of an item.
+    Mark(Arc<Vault>, String, Option<String>, bool),
+    /// Without a name, removes the folder.
+    Folder(Arc<Vault>, Option<String>, Option<String>),
+    UnlockPin(Pin, Secret),
+    UnlockHello,
+    SetPin(Arc<Vault>, Option<Secret>),
+    SetHello(Arc<Vault>, bool),
+    SetAlias(Arc<Vault>, Service, String, Secret),
+    /// Makes an address for this site.
+    Alias(Arc<Vault>, String),
 }
 
 pub enum Done {
@@ -46,6 +61,10 @@ pub enum Done {
     /// The item is in the bin, or back from it.
     Binned(String, bool),
     Shared,
+    Marked,
+    Foldered,
+    /// A choice was kept. What to say about it.
+    Kept(&'static str),
 }
 
 pub enum News {
@@ -55,6 +74,7 @@ pub enum News {
     /// What the vault holds now, whether the work was done or not.
     Vault(Box<Vault>, Result<Done, Trouble>),
     Failed(Trouble),
+    Alias(String),
 }
 
 struct Gate {
@@ -77,6 +97,11 @@ pub fn stop() {
     gate().closed = true;
 }
 
+/// Whether something secret can be given to this page.
+pub fn safe_page(url: &str) -> bool {
+    url::Url::parse(url).is_ok_and(|url| secure(&url))
+}
+
 pub fn has_account(profile: &Path) -> bool {
     profile.join(FILE).is_file()
 }
@@ -85,11 +110,18 @@ pub fn has_account(profile: &Path) -> bool {
 pub fn erase(profile: &Path) -> io::Result<()> {
     let mut gate = gate();
     gate.era += 1;
+    let file = fs::read(profile.join(FILE));
     for name in [FILE, DRAFT] {
         match fs::remove_file(profile.join(name)) {
             Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
             _ => {}
         }
+    }
+    if let Ok(file) = file {
+        // Windows may take a moment to answer.
+        let _ = std::thread::Builder::new()
+            .name("passwords-hello".into())
+            .spawn(move || account::forget_hello(&file));
     }
     Ok(())
 }
@@ -128,6 +160,10 @@ fn run(profile: &Path, job: Job, era: u64) -> News {
         Ok(SignIn::Code(waiting)) => News::Code(waiting),
         Err(trouble) => News::Failed(trouble),
     };
+    let unlocked = |result: Result<Vault, Trouble>| match result {
+        Ok(vault) => News::Vault(Box::new(vault), Ok(Done::Opened)),
+        Err(trouble) => News::Failed(trouble),
+    };
     match job {
         Job::SignIn {
             server,
@@ -139,8 +175,40 @@ fn run(profile: &Path, job: Job, era: u64) -> News {
             Ok(()) => News::CodeSent,
             Err(trouble) => News::Failed(trouble),
         },
-        Job::Unlock(password) => match account::unlock(profile, &password) {
-            Ok(vault) => News::Vault(Box::new(vault), Ok(Done::Opened)),
+        Job::Unlock(password) => unlocked(account::unlock(profile, &password)),
+        Job::UnlockPin(pin, code) => unlocked(account::unlock_with_pin(profile, pin, &code)),
+        Job::UnlockHello => unlocked(account::unlock_with_hello(profile)),
+        Job::Mark(vault, id, folder, favourite) => change(vault, &|vault| {
+            vault.mark(&id, folder.as_deref(), favourite)?;
+            Ok(Done::Marked)
+        }),
+        Job::Folder(vault, id, name) => change(vault, &|vault| {
+            match (&id, &name) {
+                (id, Some(name)) => vault.save_folder(id.as_deref(), name)?,
+                (Some(id), None) => vault.drop_folder(id)?,
+                (None, None) => {}
+            }
+            Ok(Done::Foldered)
+        }),
+        Job::SetPin(vault, code) => change(vault, &|vault| {
+            vault.set_pin(code.as_ref().map(|code| code.as_str()))?;
+            Ok(Done::Kept(if code.is_some() {
+                "PIN set."
+            } else {
+                "PIN removed."
+            }))
+        }),
+        Job::SetHello(vault, on) => change(vault, &|vault| {
+            vault.set_hello(on)?;
+            let (on, off) = ("Windows Hello turned on.", "Windows Hello turned off.");
+            Ok(Done::Kept(if vault.quick().1 { on } else { off }))
+        }),
+        Job::SetAlias(vault, service, domain, key) => change(vault, &|vault| {
+            vault.set_alias(service, domain.clone(), &key)?;
+            Ok(Done::Kept("Saved."))
+        }),
+        Job::Alias(vault, site) => match vault.alias(&site) {
+            Ok(address) => News::Alias(address),
             Err(trouble) => News::Failed(trouble),
         },
         Job::Check(vault, password) => News::Checked(vault.accepts(&password)),

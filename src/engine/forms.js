@@ -39,9 +39,12 @@
         ?? others.find(e => named(e) && !/search|newsletter|subscribe/i.test(words(e) + (e.form?.action ?? "")));
     }
     const created = secrets.length > 1 || secret?.autocomplete === "new-password";
-    return { user, secret, created };
+    // A sign-up asks for its new password once or twice, and for no other.
+    const twice = created && !secrets.some(e => e.autocomplete === "current-password")
+      ? secrets.filter(e => e.autocomplete === "new-password") : [];
+    return { user, secret, created, twice };
   };
-  const { user, secret, created } = find();
+  const { user, secret, created, twice } = find();
   if (tell) {
     const report = () => {
       const now = find();
@@ -68,7 +71,7 @@
     const same = !user?.value || user.value.trim().toLowerCase() === name.trim().toLowerCase();
     if (!force && (created || !same || secret?.value)) return 5;
     if (user && name && (force || !user.value)) set(user, name);
-    if (secret) set(secret, password);
+    if (secret) for (const e of new Set([secret, ...twice])) set(e, password);
     return user || secret ? 6 : 5;
   }
   if (secret) return created ? 3 : secret.value ? 4 : 2;

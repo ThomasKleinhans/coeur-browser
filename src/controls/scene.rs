@@ -97,7 +97,7 @@ pub(super) struct Press {
 #[derive(Clone, Debug)]
 pub(super) struct Entry {
     pub field: Field,
-    pub hint: &'static str,
+    pub hint: std::borrow::Cow<'static, str>,
     /// Text when the field appears. Later the field owns its text.
     pub text: String,
     pub select: bool,

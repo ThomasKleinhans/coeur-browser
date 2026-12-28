@@ -6,6 +6,10 @@
 
 - **Settings > Modules** gathers the parts of Coeur you can do without. The ad blocker and the access for AI assistants moved there. A module that is off does nothing, uses no memory and shows no buttons.
 - A first module to add: passwords, with a Bitwarden account or a server of your own. It fills in sign-in forms, offers to save new passwords, and has a page to search, add, change, generate, copy and share them. The key in the top bar or Ctrl+Shift+L opens it. The master password never leaves your PC, and the vault locks after an hour without use.
+- The password module also has folders and favourites, and lets you create and change cards, identities, notes and fields of your own.
+- It fills in a payment or a delivery address when you choose a card or an identity behind the key in the top bar. It never does so by itself.
+- **New alias**, beside the username, makes an email address for that site only: your own address with a tag, or an address from SimpleLogin, addy.io, Firefox Relay or Fastmail.
+- A PIN or Windows Hello can unlock the passwords instead of the master password. Both are off until you set them in **Settings > Modules > Passwords**.
 - Messages that asked to open **Settings > AI assistants** now name **Settings > Modules**.
 
 ## 0.3.0

@@ -954,7 +954,13 @@ impl Controls {
     }
 
     /// Opens the list of a setting under its button.
-    pub fn choose(&self, window: &Window, session: &Session, choice: Choice) {
+    pub fn choose(
+        &self,
+        window: &Window,
+        session: &Session,
+        desk: Option<&crate::vault::Desk>,
+        choice: Choice,
+    ) {
         let wanted = Command::Choose(choice);
         let popups = self.popups.borrow();
         let sheet = self.sheet.borrow();
@@ -968,7 +974,7 @@ impl Controls {
                 x: bounds.x + bounds.width,
                 y: bounds.y + bounds.height + 4,
             };
-            let entries = menus::choices(session, choice);
+            let entries = menus::choices(session, desk, choice);
             menus::show(window, entries, corner, MenuAnchorPosition::TOPRIGHT);
         }
     }

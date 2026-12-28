@@ -3,7 +3,7 @@
 use super::*;
 use crate::{
     core::{Added, Field, Key, Module, Page, Permission, Section, Theme},
-    vault::{Desk, Offer, Proof, Stage, View, samples},
+    vault::{Custom, Desk, Draft, Kind, Offer, Proof, Service, Stage, View, samples},
 };
 
 wrap_task! {
@@ -163,6 +163,17 @@ fn scene(index: usize, start: &str) -> Option<(&'static str, Vec<Command>)> {
         46 => ("passwords-panel", vec![ClosePage, Show(Popup::Passwords)]),
         47 => ("passwords-unlock", vec![ClosePage, Show(Popup::Passwords)]),
         48 => ("passwords-offer", vec![ClosePage]),
+        49..=54 => {
+            let name = [
+                "passwords-card",
+                "passwords-edit-card",
+                "passwords-folders",
+                "passwords-pin",
+                "passwords-alias",
+                "passwords-locked-pin",
+            ][index - 49];
+            (name, vec![])
+        }
         _ => return None,
     })
 }
@@ -177,6 +188,7 @@ fn pretend(shell: &mut Shell, index: usize) {
         return;
     }
     passwords.account = "jo@example.com, bitwarden.com".into();
+    passwords.hello = false;
     passwords.never = vec!["https://bank.example".into()];
     let mut desk = Desk::new(!matches!(index, 38 | 39));
     if index == 39 {
@@ -185,12 +197,12 @@ fn pretend(shell: &mut Shell, index: usize) {
         if let Some(waiting) = samples::waiting(proofs) {
             desk.stage = Stage::Code(waiting);
         }
-    } else if !matches!(index, 38 | 40 | 47)
+    } else if !matches!(index, 38 | 40 | 47 | 54)
         && let Some(vault) = samples::some()
     {
         desk.open(Arc::new(vault));
     }
-    if (38..=45).contains(&index) {
+    if matches!(index, 38..=45 | 49..=54) {
         shell.open.page = Some(Page::Passwords);
     }
     if index == 45 {
@@ -204,6 +216,27 @@ fn pretend(shell: &mut Shell, index: usize) {
             desk.draft.name = crate::vault::Secret::new("Garden shop".into());
         }
         44 => desk.show(View::Share(id)),
+        49 => desk.show(View::Item("item-6".into())),
+        50 => {
+            desk.show(View::Edit(None));
+            desk.draft = Draft::new(Kind::Card);
+            for kind in [Custom::TEXT, Custom::BOOLEAN] {
+                desk.draft.fields.push(Custom::new(kind));
+            }
+        }
+        51 => desk.show(View::Folders),
+        52 => desk.show(View::Pin),
+        53 => {
+            desk.show(View::Alias);
+            desk.service = Service::Addy;
+        }
+        54 => {
+            passwords.hello = true;
+            desk.pin = samples::some().and_then(|mut vault| {
+                vault.set_pin(Some("2580")).ok()?;
+                vault.pin.clone()
+            });
+        }
         48 => {
             let offer = Offer {
                 site: "https://shop.example".into(),
@@ -218,7 +251,7 @@ fn pretend(shell: &mut Shell, index: usize) {
     shell.desk = Some(desk);
 }
 
-const COUNT: usize = 49;
+const COUNT: usize = 55;
 
 /// All views, or those listed in COEUR_BROWSER_SCENES.
 fn wanted(index: usize) -> bool {

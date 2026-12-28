@@ -253,7 +253,7 @@ pub(in super::super) fn find_bar(search: &Search, look: Look, measure: Measure) 
         None,
         Entry {
             field: Field::Find,
-            hint: "Find in page",
+            hint: "Find in page".into(),
             text: search.text.clone(),
             select: true,
             fill: look.ground,

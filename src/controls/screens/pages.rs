@@ -35,7 +35,7 @@ pub(super) fn heading(
         Some(Icon::Search),
         Entry {
             field,
-            hint,
+            hint: hint.into(),
             text: text.to_owned(),
             select: false,
             fill: look.field,

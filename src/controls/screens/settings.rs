@@ -122,7 +122,11 @@ pub(in super::super) fn limit_name(choice: Choice, value: u32) -> String {
 }
 
 /// Entries of the list opened by a setting, and the current one.
-pub(in super::super) fn choices(session: &Session, choice: Choice) -> (Vec<String>, usize) {
+pub(in super::super) fn choices(
+    session: &Session,
+    desk: Option<&Desk>,
+    choice: Choice,
+) -> (Vec<String>, usize) {
     let limits = &session.limits;
     let list = |values: &[u32], current: u32| {
         (
@@ -133,7 +137,22 @@ pub(in super::super) fn choices(session: &Session, choice: Choice) -> (Vec<Strin
                 .unwrap_or(usize::MAX),
         )
     };
+    let nothing = (Vec::new(), usize::MAX);
     match choice {
+        Choice::Shelf => desk.map_or(nothing, |desk| {
+            let (names, shelves): (Vec<_>, Vec<_>) = desk.shelves().into_iter().unzip();
+            let current = shelves.iter().position(|only| *only == desk.only);
+            (names, current.unwrap_or(usize::MAX))
+        }),
+        Choice::Folder => desk.map_or(nothing, |desk| {
+            let (ids, names): (Vec<_>, Vec<_>) = desk.folders().into_iter().unzip();
+            let entry = match (&desk.view, desk.vault()) {
+                (crate::vault::View::Item(id), Some(vault)) => vault.entry(id),
+                _ => None,
+            };
+            let current = entry.and_then(|entry| ids.iter().position(|id| *id == entry.folder));
+            (names, current.unwrap_or(0))
+        }),
         Choice::Search => (
             Engine::NAMES.map(str::to_owned).to_vec(),
             session.engine.index(),
@@ -257,7 +276,7 @@ fn general(rows: &mut Rows, status: &Status) {
             None,
             Entry {
                 field: Field::SearchUrl,
-                hint: "Custom search address",
+                hint: "Custom search address".into(),
                 text: template.clone(),
                 select: false,
                 fill: look.field,
@@ -604,12 +623,42 @@ fn passwords(rows: &mut Rows, status: &Status) {
     rows.title("Security");
     rows.row(
         "Lock after",
-        "Without use of Coeur for this long, your master password is asked again.",
+        "Without use of Coeur for this long, your passwords are locked again.",
         Control::Select(
             limit_name(Choice::Lock, choices.lock_minutes),
             Command::Choose(Choice::Lock),
         ),
     );
+    let vault = status.vault.and_then(|desk| desk.vault());
+    let open = |view| act(VaultAct::Show(view));
+    if signed {
+        let set = vault.is_some_and(|vault| vault.quick().0);
+        rows.row(
+            "PIN",
+            "A short code unlocks your passwords until you close Coeur. When Coeur starts, or after 5 wrong codes, your master password is asked.",
+            Control::Button(
+                if set { "Change…" } else { "Set…" },
+                Kind::Plain,
+                open(crate::vault::View::Pin),
+            ),
+        );
+        rows.row(
+            "Windows Hello",
+            "Your fingerprint, your face or the PIN of Windows unlocks your passwords, also when Coeur starts.",
+            Control::Switch(choices.hello, act(VaultAct::Hello(!choices.hello))),
+        );
+        rows.space();
+        rows.title("Email aliases");
+        let made = vault.map_or_else(
+            || "Unlock your passwords to see who makes them.".to_owned(),
+            |vault| format!("Now: {}.", vault.account.alias.service.name()),
+        );
+        rows.row(
+            "Another address for each site",
+            &made,
+            Control::Button("Choose…", Kind::Plain, open(crate::vault::View::Alias)),
+        );
+    }
     rows.space();
     rows.title("On web pages");
     rows.row(
@@ -988,10 +1037,13 @@ mod tests {
     #[test]
     fn lists_name_each_limit_and_mark_the_current_one() {
         let sample = Sample::new();
-        assert_eq!(choices(&sample.session, Choice::Idle).1, 1);
-        assert_eq!(choices(&sample.session, Choice::Idle).0[3], "Never");
-        assert_eq!(choices(&sample.session, Choice::Memory).0[1], "2 GB");
-        assert_eq!(choices(&sample.session, Choice::Loaded).0[3], "No limit");
-        assert_eq!(choices(&sample.session, Choice::Search).1, 0);
+        assert_eq!(choices(&sample.session, None, Choice::Idle).1, 1);
+        assert_eq!(choices(&sample.session, None, Choice::Idle).0[3], "Never");
+        assert_eq!(choices(&sample.session, None, Choice::Memory).0[1], "2 GB");
+        assert_eq!(
+            choices(&sample.session, None, Choice::Loaded).0[3],
+            "No limit"
+        );
+        assert_eq!(choices(&sample.session, None, Choice::Search).1, 0);
     }
 }
