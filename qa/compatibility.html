@@ -156,9 +156,11 @@ test("Dates and numbers in the language of the user", () =>
 const plays = type => MediaSource.isTypeSupported(type);
 test("VP9, AV1 and Opus", () => plays('video/webm; codecs="vp9"')
   && plays('video/mp4; codecs="av01.0.04M.08"') && plays('audio/webm; codecs="opus"'));
+// Decoded by Windows. H.264 needs a graphics card that does it.
+test("H.264", () => plays('video/mp4; codecs="avc1.42E01E"'));
+test("AAC", () => plays('audio/mp4; codecs="mp4a.40.2"'));
 // Known limits: the check fails when one of them changes, so the README follows.
-test("limit: H.264", () => plays('video/mp4; codecs="avc1.42E01E"'));
-test("limit: AAC", () => plays('audio/mp4; codecs="mp4a.40.2"'));
+test("limit: HEVC", () => plays('video/mp4; codecs="hvc1.1.6.L93.B0"'));
 test("limit: protected streaming", async () => {
   const setup = [{ videoCapabilities: [{ contentType: 'video/webm; codecs="vp9"' }] }];
   return navigator.requestMediaKeySystemAccess("com.widevine.alpha", setup).then(() => true, () => false);

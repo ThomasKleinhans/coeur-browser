@@ -1,4 +1,4 @@
-# 0022 · Site icons and favourite pages
+# 0022 Â· Site icons and favourite pages
 
 Tabs, favourites, history and suggestions show the icon of each site. A favourite of the sidebar has a page of its own, shared by the workspaces.
 

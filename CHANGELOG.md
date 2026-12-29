@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+**Security warning:** the engine is now Chromium 160.0.8195.19 of 9 December 2026. It has more security fixes than before, but not those Chrome published since. No CEF build has all of them yet. Visit only sites you trust and do not use Coeur for banking, email or other sensitive accounts. Try the password module with a test account, not with your real passwords.
+
+- Coeur plays H.264 video and AAC sound, the formats of Twitch, of most live streams and of many news and social sites. Windows and the graphics card do the decoding, which costs little energy and memory. A PC whose graphics card does not decode H.264 plays the sound but not the picture. Films from paid services still do not play.
+- The engine is now Chromium 160. Coeur builds it itself, from the public sources with a short patch, both described in the `engine` folder.
+
 ## 0.4.1
 
 **Security warning:** the engine is still Chromium 158.0.8127.108, without the security fixes Chrome published in December 2026, several of them critical. No stable CEF build has all of them yet. Visit only sites you trust and do not use Coeur for banking, email or other sensitive accounts. Try the password module with a test account, not with your real passwords.

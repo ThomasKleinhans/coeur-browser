@@ -197,6 +197,21 @@ on a local page, then ends the process of a page and stops its server. It also
 fails when a known gap starts working. Update the
 [compatibility report](../docs/compatibility.md) with the result.
 
+## Videos
+
+```powershell
+python qa/media-check.py --exe $exe
+```
+
+Requires `pillow` and a graphics card that decodes H.264, so it does not run on
+the build server. Works with a normal build. Plays a small H.264 and AAC file,
+then the same as a stream, and raw AAC sound as web radios send it. It checks the pictures, the sound, that both stay
+together, a jump, and dropped pictures. The sound is analysed in the page and
+never reaches the speakers.
+
+The samples in `qa/media` were made for this check with FFmpeg: six seconds with
+a white flash and a tone at the start of each second, and two seconds of a tone.
+
 ## AI assistants
 
 Build with `tab-smoke` as above, then:

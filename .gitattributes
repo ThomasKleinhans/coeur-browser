@@ -3,4 +3,7 @@
 *.cmd text eol=crlf
 *.bin binary
 *.ico binary
+*.mp4 binary
+*.aac binary
 *.png binary
+*.patch -text

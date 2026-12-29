@@ -21,14 +21,15 @@ CEF does not follow every Chrome version. Between two CEF branches, no build may
 ## Update the engine
 
 1. Create a branch from `main`, such as `fix/cef-160`.
-2. Choose the newest stable Windows x64 **minimal** build on [CEF Automated Builds](https://cef-builds.spotifycdn.com/index.html), and the [`cef` crate](https://crates.io/crates/cef/versions) made for that branch.
-3. Change these together: the crate version in `Cargo.toml`, the address and SHA-256 in `build.ps1`, and the versions named in the [README](../README.md). Download the archive once, compare its SHA-1 with the one CEF publishes, then compute the SHA-256. Newer archives end in `.tar.xz`: adapt the file name in `build.ps1`.
-4. Run `cargo update -p cef`, then `cargo update` for the other dependencies. Update the version in `rust-toolchain.toml` when Rust has a new stable version.
-5. Run `. .\build.ps1`, the checks of [CONTRIBUTING.md](../CONTRIBUTING.md#checks) and every [Windows check](../qa/README.md). The network and private tab checks matter most: names of Chromium features can change without an error.
-6. Compare memory with the [benchmarks](../benchmarks/README.md).
-7. Name the engine version in `CHANGELOG.md` and follow [Publish a release](../CONTRIBUTING.md#publish-a-release).
+2. Choose the newest stable version for Windows x64 on [CEF Automated Builds](https://cef-builds.spotifycdn.com/index.html), and the [`cef` crate](https://crates.io/crates/cef/versions) made for that branch. When there is none yet, the crate of an earlier branch works as long as CEF still offers its API version: Coeur refuses to start otherwise.
+3. Build that version [with the decoders of Windows](../engine/README.md). It takes several hours. The public build of the same version is enough to run the checks meanwhile, except the one about videos.
+4. Publish the archive as a **prerelease** of this repository, with a tag that does not start with `v`, such as `cef-160.1.0`. Installed copies ignore prereleases. Then change these together: the crate version in `Cargo.toml`, the address and SHA-256 in `build.ps1`, and the versions named in the [README](../README.md).
+5. Run `cargo update -p cef`, then `cargo update` for the other dependencies. Update the version in `rust-toolchain.toml` when Rust has a new stable version.
+6. Run `. .\build.ps1`, the checks of [CONTRIBUTING.md](../CONTRIBUTING.md#checks) and every [Windows check](../qa/README.md). The network and private tab checks matter most: names of Chromium features can change without an error.
+7. Compare memory with the [benchmarks](../benchmarks/README.md).
+8. Name the engine version in `CHANGELOG.md` and follow [Publish a release](../CONTRIBUTING.md#publish-a-release).
 
-For a dependency alone, run `cargo update -p <crate>`, then steps 5 and 7.
+For a dependency alone, run `cargo update -p <crate>`, then steps 6 and 8.
 
 ## Update an installed copy
 

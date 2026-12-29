@@ -12,7 +12,7 @@ Chromium's own viewer shows PDF files, inside its sandbox.
 
 ## Media
 
-Observed with CEF 158.0.7:
+Observed with CEF 158.0.7. Since v0.5.0, H.264 and AAC play with the decoders of Windows, see [0023](0023-windows-decoders.md):
 
 | Format | Available |
 | --- | --- |
