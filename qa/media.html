@@ -1,0 +1,102 @@
+<!doctype html>
+<title>Media</title>
+<style>html, body { margin: 0; height: 100%; font: 20px Segoe UI } video { width: 320px }</style>
+<body>Click to start
+<script>
+// Both samples last 6 seconds. The first tenth of each second is a white
+// picture with a tone, the rest is black and silent.
+const VIDEO = 'video/mp4; codecs="avc1.64000D, mp4a.40.2"';
+const wait = (target, name) => new Promise((done, fail) => {
+  target.addEventListener(name, done, { once: true });
+  target.addEventListener("error", () => fail(Error(target.error?.message || `no ${name}`)), { once: true });
+});
+const limit = (promise, seconds, what) => Promise.race([promise,
+  new Promise((_, fail) => setTimeout(() => fail(Error(`${what}: nothing after ${seconds} s`)), seconds * 1000))]);
+
+async function stream(video, url) {
+  const source = new MediaSource();
+  video.src = URL.createObjectURL(source);
+  await wait(source, "sourceopen");
+  const buffer = source.addSourceBuffer(VIDEO);
+  buffer.appendBuffer(await (await fetch(url)).arrayBuffer());
+  await wait(buffer, "updateend");
+  source.endOfStream();
+}
+
+async function play(audio, load) {
+  const video = document.createElement("video");
+  document.body.append(video);
+  // The sound goes through the analyser and stops there: the check is silent.
+  const analyser = audio.createAnalyser(), silence = audio.createGain();
+  silence.gain.value = 0;
+  audio.createMediaElementSource(video).connect(analyser).connect(silence).connect(audio.destination);
+  const ready = wait(video, "loadeddata");
+  await load(video);
+  await ready;
+
+  const canvas = new OffscreenCanvas(1, 1).getContext("2d", { willReadFrequently: true });
+  const samples = new Float32Array(1024);
+  const flashes = [], tones = [];
+  let bright = false, loud = false;
+  const timer = setInterval(() => {
+    canvas.drawImage(video, 0, 0, 1, 1);
+    const white = canvas.getImageData(0, 0, 1, 1).data[1] > 128;
+    if (white && !bright) flashes.push(video.currentTime);
+    bright = white;
+    analyser.getFloatTimeDomainData(samples);
+    const heard = samples.some(value => Math.abs(value) > 0.05);
+    if (heard && !loud) tones.push(video.currentTime);
+    loud = heard;
+  }, 10);
+  const ended = wait(video, "ended");
+  await video.play();
+  await limit(ended, 15, "end of the video");
+  clearInterval(timer);
+  const quality = video.getVideoPlaybackQuality();
+
+  const seeked = wait(video, "seeked");
+  video.currentTime = 3.08;
+  await limit(seeked, 5, "seek");
+  canvas.drawImage(video, 0, 0, 1, 1);
+  const found = canvas.getImageData(0, 0, 1, 1).data[1] > 128;
+  const result = { duration: video.duration, width: video.videoWidth, flashes, tones, seek: found,
+    frames: quality.totalVideoFrames, dropped: quality.droppedVideoFrames };
+  video.remove();
+  return result;
+}
+
+// Raw sound at a low rate, as web radios send it: a tone of 1000 Hz.
+async function radio(audio) {
+  const player = new Audio("/radio.aac");
+  const analyser = audio.createAnalyser(), silence = audio.createGain();
+  silence.gain.value = 0;
+  audio.createMediaElementSource(player).connect(analyser).connect(silence).connect(audio.destination);
+  await limit(player.play(), 5, "start of the sound");
+  await new Promise(done => setTimeout(done, 700));
+  const levels = new Float32Array(analyser.frequencyBinCount);
+  analyser.getFloatFrequencyData(levels);
+  player.pause();
+  return { pitch: levels.indexOf(Math.max(...levels)) * audio.sampleRate / analyser.fftSize, level: Math.max(...levels) };
+}
+
+const attempt = async run => { try { return await run(); } catch (error) { return { error: String(error) }; } };
+
+addEventListener("click", async () => {
+  const audio = new AudioContext();
+  await audio.resume();
+  const results = {
+    claims: {
+      "H.264 in a page": document.createElement("video").canPlayType('video/mp4; codecs="avc1.64000D"') === "probably",
+      "AAC in a page": document.createElement("audio").canPlayType('audio/mp4; codecs="mp4a.40.2"') === "probably",
+      "H.264 and AAC in a stream": MediaSource.isTypeSupported(VIDEO),
+      "H.264 decoded by the graphics card": (await navigator.mediaCapabilities.decodingInfo({ type: "media-source",
+        video: { contentType: 'video/mp4; codecs="avc1.640028"', width: 1920, height: 1080, bitrate: 6e6, framerate: 60 } })).powerEfficient,
+    },
+    file: await attempt(() => play(audio, video => { video.src = "/plain.mp4"; })),
+    stream: await attempt(() => play(audio, video => stream(video, "/fragmented.mp4"))),
+    radio: await attempt(() => radio(audio)),
+  };
+  await fetch("/results", { method: "POST", body: JSON.stringify(results) });
+}, { once: true });
+fetch("/ready", { method: "POST" });
+</script>

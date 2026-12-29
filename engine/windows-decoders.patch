@@ -1,0 +1,307 @@
+diff --git a/media/BUILD.gn b/media/BUILD.gn
+index 95771518c0..75b7cd410c 100644
+--- a/media/BUILD.gn
++++ b/media/BUILD.gn
+@@ -89,10 +89,10 @@ buildflag_header("media_buildflags") {
+   }
+ }
+ 
++# Coeur: H.264 and AAC are decoded by Windows, so FFmpeg stays without them.
+ if (proprietary_codecs && media_use_ffmpeg) {
+-  assert(
+-      ffmpeg_branding != "Chromium",
+-      "proprietary codecs and ffmpeg_branding set to Chromium are incompatible")
++  assert(ffmpeg_branding != "Chromium" || !enable_ffmpeg_video_decoders,
++         "H.264 without FFmpeg requires enable_ffmpeg_video_decoders=false")
+ }
+ 
+ # Common configuration for targets in the media directory; these must not be
+diff --git a/media/ffmpeg/ffmpeg_common.cc b/media/ffmpeg/ffmpeg_common.cc
+index e178a079ab..42069cdaa4 100644
+--- a/media/ffmpeg/ffmpeg_common.cc
++++ b/media/ffmpeg/ffmpeg_common.cc
+@@ -431,6 +431,16 @@ bool AVCodecContextToAudioDecoderConfig(const AVCodecContext* codec_context,
+       break;
+ #endif
+ 
++#if BUILDFLAG(USE_PROPRIETARY_CODECS)
++    // Coeur: FFmpeg is built without an AAC decoder and leaves the sample
++    // format unset. Use the same one as the MP4 stream parser.
++    case AudioCodec::kAAC:
++      if (sample_format == kUnknownSampleFormat) {
++        sample_format = kSampleFormatS16;
++      }
++      break;
++#endif
++
+     default:
+       break;
+   }
+diff --git a/media/filters/win/media_foundation_audio_decoder.cc b/media/filters/win/media_foundation_audio_decoder.cc
+index ed9529f3d6..c6b1c528b4 100644
+--- a/media/filters/win/media_foundation_audio_decoder.cc
++++ b/media/filters/win/media_foundation_audio_decoder.cc
+@@ -59,8 +59,11 @@ bool CodecSupportsFormat(const AudioDecoderConfig& config,
+ 
+   // Sometimes HE-AAC configurations may be off by a factor of two, so allow
+   // such cases -- they'll reconfigure upon first decoded frame.
++  // Coeur: below 32 kHz the decoder only offers twice the rate, since the
++  // stream may be HE-AAC. It then keeps the channels, or makes mono stereo.
+   if (config.codec() == AudioCodec::kAAC &&
+-      2 * config.channels() == format.nChannels &&
++      (config.channels() == format.nChannels ||
++       2 * config.channels() == format.nChannels) &&
+       2 * config.samples_per_second() ==
+           static_cast<int>(format.nSamplesPerSec)) {
+     return true;
+@@ -100,7 +103,8 @@ std::optional<MFT_REGISTER_TYPE_INFO> GetTypeInfo(
+ #endif
+ #if BUILDFLAG(USE_PROPRIETARY_CODECS)
+     case AudioCodec::kAAC:
+-      if (config.profile() == AudioCodecProfile::kXHE_AAC &&
++      // Coeur: Windows decodes every AAC profile, since FFmpeg does not.
++      if (config.profile() != AudioCodecProfile::kXHE_AAC ||
+           base::win::GetVersion() >= base::win::Version::WIN11_22H2) {
+         return MFT_REGISTER_TYPE_INFO{MFMediaType_Audio, MFAudioFormat_AAC};
+       }
+@@ -115,7 +119,29 @@ std::optional<MFT_REGISTER_TYPE_INFO> GetTypeInfo(
+   }
+ }
+ 
+-bool PopulateInputSample(IMFSample* sample, const DecoderBuffer& input) {
++// Coeur: the stream parsers put an ADTS header before each AAC frame, while the
++// decoder is set up for raw frames. A raw frame cannot start with the sync word.
++base::span<const uint8_t> GetFrameData(AudioCodec codec,
++                                       const DecoderBuffer& input) {
++  base::span<const uint8_t> data(input);
++  if (codec != AudioCodec::kAAC || data.size() < 7 || data[0] != 0xff ||
++      (data[1] & 0xf6) != 0xf0) {
++    return data;
++  }
++  const size_t frame_size = (static_cast<size_t>(data[3] & 0x03) << 11) |
++                            (static_cast<size_t>(data[4]) << 3) |
++                            (data[5] >> 5);
++  // The header is two bytes longer when it carries a checksum.
++  const size_t header_size = (data[1] & 0x01) ? 7 : 9;
++  if (frame_size != data.size() || frame_size <= header_size) {
++    return data;
++  }
++  return data.subspan(header_size);
++}
++
++bool PopulateInputSample(IMFSample* sample,
++                         const DecoderBuffer& input,
++                         base::span<const uint8_t> data) {
+   Microsoft::WRL::ComPtr<IMFMediaBuffer> buffer;
+   HRESULT hr = sample->GetBufferByIndex(0, &buffer);
+   RETURN_ON_HR_FAILURE(hr, "Failed to get buffer from sample", false);
+@@ -131,11 +157,11 @@ bool PopulateInputSample(IMFSample* sample, const DecoderBuffer& input) {
+   auto destination = UNSAFE_BUFFERS(base::span(destination_ptr, max_length));
+ 
+   RETURN_ON_FAILURE(!current_length, "Input length is zero", false);
+-  RETURN_ON_FAILURE(input.size() <= max_length, "Input length is too long",
++  RETURN_ON_FAILURE(data.size() <= max_length, "Input length is too long",
+                     false);
+-  destination.copy_prefix_from(input);
++  destination.copy_prefix_from(data);
+ 
+-  hr = buffer->SetCurrentLength(input.size());
++  hr = buffer->SetCurrentLength(data.size());
+   RETURN_ON_HR_FAILURE(hr, "Failed to set buffer length", false);
+ 
+   hr = buffer->Unlock();
+@@ -263,13 +289,14 @@ void MediaFoundationAudioDecoder::Decode(scoped_refptr<DecoderBuffer> buffer,
+     has_reset_ = false;
+   }
+ 
+-  auto sample = CreateEmptySampleWithBuffer(buffer->size(), 0);
++  const auto data = GetFrameData(config_.codec(), *buffer);
++  auto sample = CreateEmptySampleWithBuffer(data.size(), 0);
+   if (!sample) {
+     std::move(decode_cb_bound).Run(DecoderStatus::Codes::kFailed);
+     return;
+   }
+ 
+-  if (!PopulateInputSample(sample.Get(), *buffer)) {
++  if (!PopulateInputSample(sample.Get(), *buffer, data)) {
+     std::move(decode_cb_bound).Run(DecoderStatus::Codes::kFailed);
+     return;
+   }
+diff --git a/media/renderers/audio_renderer_impl.cc b/media/renderers/audio_renderer_impl.cc
+index 188d763891..cd654cf517 100644
+--- a/media/renderers/audio_renderer_impl.cc
++++ b/media/renderers/audio_renderer_impl.cc
+@@ -705,6 +705,14 @@ void AudioRendererImpl::OnDeviceInfoReceived(
+     expecting_config_changes_ = true;
+   }
+ #endif  // BUILDFLAG(ENABLE_PLATFORM_AC3_EAC3_AUDIO) && BUILDFLAG(IS_WIN)
++#if BUILDFLAG(USE_PROPRIETARY_CODECS) && BUILDFLAG(IS_WIN)
++  // Coeur: HE-AAC can present itself as plain AAC at half its rate. The decoder
++  // of Windows only finds out with the first frame, then changes its output.
++  if (current_decoder_config_.codec() == AudioCodec::kAAC &&
++      current_decoder_config_.samples_per_second() <= 24000) {
++    expecting_config_changes_ = true;
++  }
++#endif  // BUILDFLAG(USE_PROPRIETARY_CODECS) && BUILDFLAG(IS_WIN)
+ 
+   bool use_stream_params =
+       !expecting_config_changes_ || !hw_params.IsValid() ||
+diff --git a/third_party/ffmpeg/BUILD.gn b/third_party/ffmpeg/BUILD.gn
+index d4a3c8f..52d9696 100644
+--- a/third_party/ffmpeg/BUILD.gn
++++ b/third_party/ffmpeg/BUILD.gn
+@@ -214,6 +214,15 @@ buildflag_header("ffmpeg_features") {
+   flags = [ "USE_SYSTEM_FFMPEG=false" ]
+ }
+ 
++# Coeur: reads raw AAC files. Windows decodes them.
++if (is_win && ffmpeg_branding == "Chromium") {
++  ffmpeg_c_sources += [
++    "libavformat/apetag.c",
++    "libavformat/autorename_libavformat_aacdec.c",
++    "libavformat/img2.c",
++  ]
++}
++
+ if (os_config == "linux-noasm") {
+   # When assembly is disabled, exclude architecture-specific C init files
+   # (which contain static global tables referencing assembly functions) to
+diff --git a/third_party/ffmpeg/chromium/config/Chromium/win/x64/config_components.h b/third_party/ffmpeg/chromium/config/Chromium/win/x64/config_components.h
+index 892b8df..49faf7e 100644
+--- a/third_party/ffmpeg/chromium/config/Chromium/win/x64/config_components.h
++++ b/third_party/ffmpeg/chromium/config/Chromium/win/x64/config_components.h
+@@ -1716,7 +1716,7 @@
+ #define CONFIG_AMOVIE_FILTER 0
+ #define CONFIG_MOVIE_FILTER 0
+ #define CONFIG_AA_DEMUXER 0
+-#define CONFIG_AAC_DEMUXER 0
++#define CONFIG_AAC_DEMUXER 1
+ #define CONFIG_AAX_DEMUXER 0
+ #define CONFIG_AC3_DEMUXER 0
+ #define CONFIG_AC4_DEMUXER 0
+diff --git a/third_party/ffmpeg/chromium/config/Chromium/win/x64/libavformat/demuxer_list.c b/third_party/ffmpeg/chromium/config/Chromium/win/x64/libavformat/demuxer_list.c
+index 570a644..29f1f59 100644
+--- a/third_party/ffmpeg/chromium/config/Chromium/win/x64/libavformat/demuxer_list.c
++++ b/third_party/ffmpeg/chromium/config/Chromium/win/x64/libavformat/demuxer_list.c
+@@ -1,4 +1,5 @@
+ static const FFInputFormat * const demuxer_list[] = {
++    &ff_aac_demuxer,
+     &ff_flac_demuxer,
+     &ff_matroska_demuxer,
+     &ff_mov_demuxer,
+diff --git a/third_party/ffmpeg/libavformat/aacdec.c b/third_party/ffmpeg/libavformat/aacdec.c
+index 7968e52..a76fc1b 100644
+--- a/third_party/ffmpeg/libavformat/aacdec.c
++++ b/third_party/ffmpeg/libavformat/aacdec.c
+@@ -22,6 +22,7 @@
+ 
+ #include "libavutil/avassert.h"
+ #include "libavutil/intreadwrite.h"
++#include "libavutil/mem.h"
+ #include "avformat.h"
+ #include "avio_internal.h"
+ #include "demux.h"
+@@ -104,6 +105,72 @@ static int adts_aac_resync(AVFormatContext *s)
+     return 0;
+ }
+ 
++/* Coeur: there is no AAC parser or decoder in this build, so take the
++ * parameters of the stream from its first header. */
++static int adts_aac_read_config(AVFormatContext *s, AVStream *st)
++{
++    static const int rates[] = { 96000, 88200, 64000, 48000, 44100, 32000,
++                                 24000, 22050, 16000, 12000, 11025, 8000, 7350 };
++    AVCodecParameters *par = st->codecpar;
++    uint8_t h[ADTS_HEADER_SIZE];
++    int ret, object_type, rate, channels;
++
++    if ((ret = ffio_ensure_seekback(s->pb, sizeof(h))) < 0)
++        return ret;
++    if ((ret = avio_read(s->pb, h, sizeof(h))) != sizeof(h))
++        return ret < 0 ? ret : AVERROR_INVALIDDATA;
++    if (avio_seek(s->pb, -(int64_t)sizeof(h), SEEK_CUR) < 0)
++        return AVERROR(EIO);
++
++    object_type = (h[2] >> 6) + 1;
++    rate        = (h[2] >> 2) & 0xf;
++    channels    = (h[2] & 1) << 2 | h[3] >> 6;
++    if (rate >= FF_ARRAY_ELEMS(rates) || !channels)
++        return AVERROR_INVALIDDATA;
++
++    if ((ret = ff_alloc_extradata(par, 2)) < 0)
++        return ret;
++    AV_WB16(par->extradata, object_type << 11 | rate << 7 | channels << 3);
++    par->profile     = object_type - 1;
++    par->sample_rate = rates[rate];
++    par->frame_size  = 1024;
++    av_channel_layout_default(&par->ch_layout, channels == 7 ? 8 : channels);
++    return 0;
++}
++
++/* The length of the file and its first frames give an estimate of the duration.
++ * Not for live streams, which would start later. */
++static int adts_aac_guess_bit_rate(AVFormatContext *s, AVStream *st)
++{
++    enum { SIZE = 32768 };
++    uint8_t *buf;
++    int ret, pos = 0, frames = 0;
++
++    if (!(s->pb->seekable & AVIO_SEEKABLE_NORMAL))
++        return 0;
++    if ((ret = ffio_ensure_seekback(s->pb, SIZE)) < 0)
++        return ret;
++    if (!(buf = av_malloc(SIZE)))
++        return AVERROR(ENOMEM);
++    ret = avio_read(s->pb, buf, SIZE);
++    if (ret > 0) {
++        while (pos + ADTS_HEADER_SIZE <= ret && AV_RB16(buf + pos) >> 4 == 0xfff) {
++            int fsize = (AV_RB32(buf + pos + 3) >> 13) & 0x1FFF;
++            if (fsize < ADTS_HEADER_SIZE)
++                break;
++            pos += fsize;
++            frames++;
++        }
++        if (frames)
++            st->codecpar->bit_rate = 8LL * pos * st->codecpar->sample_rate /
++                                     (1024LL * frames);
++        if (avio_seek(s->pb, -(int64_t)ret, SEEK_CUR) < 0)
++            ret = AVERROR(EIO);
++    }
++    av_free(buf);
++    return FFMIN(ret, 0);
++}
++
+ static int adts_aac_read_header(AVFormatContext *s)
+ {
+     AVStream *st;
+@@ -115,7 +182,6 @@ static int adts_aac_read_header(AVFormatContext *s)
+ 
+     st->codecpar->codec_type = AVMEDIA_TYPE_AUDIO;
+     st->codecpar->codec_id   = AV_CODEC_ID_AAC;
+-    ffstream(st)->need_parsing = AVSTREAM_PARSE_FULL_RAW;
+ 
+     ff_id3v1_read(s);
+     if ((s->pb->seekable & AVIO_SEEKABLE_NORMAL) &&
+@@ -129,6 +195,13 @@ static int adts_aac_read_header(AVFormatContext *s)
+     if (ret < 0)
+         return ret;
+ 
++    ret = adts_aac_read_config(s, st);
++    if (ret < 0)
++        return ret;
++    ret = adts_aac_guess_bit_rate(s, st);
++    if (ret < 0)
++        return ret;
++
+     // LCM of all possible ADTS sample rates
+     avpriv_set_pts_info(st, 64, 1, 28224000);
+ 
+@@ -201,6 +274,8 @@ retry:
+         return AVERROR_INVALIDDATA;
+ 
+     ret = av_append_packet(s->pb, pkt, fsize - pkt->size);
++    if (ret >= 0)
++        pkt->duration = 1024 * (28224000 / s->streams[0]->codecpar->sample_rate);
+ 
+     return ret;
+ }

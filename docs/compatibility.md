@@ -1,6 +1,6 @@
 # Compatibility report
 
-State of version 0.1.0, with Chromium 158, on one Windows 11 PC on 22 December 2026. "Not tested" does not mean that it works.
+State of the version after 0.4.1, with Chromium 160, on one Windows 11 PC on 29 December 2026. "Not tested" does not mean that it works.
 
 ## Web features
 
@@ -15,7 +15,8 @@ State of version 0.1.0, with Chromium 158, on one Windows 11 PC on 22 December 2
 | WebAssembly, Canvas, WebGL 2, WebGPU, Web Audio | Works |
 | Data connection between two pages (WebRTC) | Works |
 | VP9, AV1 and Opus media | Works |
-| H.264 and AAC media | Not supported, see [0010](adr/0010-documents-and-media.md) |
+| H.264 and AAC media | Works with the decoders of Windows and of the graphics card, see [0023](adr/0023-windows-decoders.md) |
+| HEVC media | Not supported |
 | Protected streaming (Widevine) | Not supported |
 
 ## Recovery
@@ -29,12 +30,13 @@ State of version 0.1.0, with Chromium 158, on one Windows 11 PC on 22 December 2
 
 ## Public sites
 
-Opened once with version 0.0.7, without an account, and looked at. Version 0.1.0 has the same engine. Nothing was signed in, accepted or sent.
+Opened once with version 0.0.7, without an account, and looked at. Twitch was opened with Chromium 160. Nothing was signed in, accepted or sent.
 
 | Site | Result |
 | --- | --- |
 | Wikipedia, GitHub, MDN, Hacker News | The page displays as expected |
 | OpenStreetMap | The map displays |
+| Twitch | A live channel plays after the cookies are refused |
 | YouTube | The page displays up to the consent question. Playback not tested |
 
 ## Not tested

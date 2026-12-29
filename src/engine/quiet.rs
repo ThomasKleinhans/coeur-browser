@@ -14,7 +14,7 @@ const SWITCHES: [&str; 6] = [
 ];
 
 /// Names change between Chromium versions. `qa/network-check.py` tells.
-const FEATURES: [&str; 8] = [
+const FEATURES: [&str; 9] = [
     "OptimizationHints",
     // Keeps visited addresses in a file of its own.
     "SegmentationPlatform",
@@ -26,6 +26,9 @@ const FEATURES: [&str; 8] = [
     "AimServerRequestOnIdentityChangeEnabled",
     // Keeps an empty page process ready at all times. Tabs open as fast without.
     "SpareRendererForSitePerProcess",
+    // Looks for Chromecast devices on the local network, which Coeur cannot use.
+    // It opens a port, and Windows then asks about the firewall.
+    "MediaRouter",
 ];
 
 const PREFERENCES: [(&str, bool); 7] = [

@@ -10,7 +10,7 @@
 A Windows 11 x86-64 browser prototype built with Rust and Chromium Embedded Framework (CEF). It aims for low memory and CPU use, with a native shell for tabs, workspaces, automatic tab sleep and resource use. See the [changelog](CHANGELOG.md), [tab architecture decision](docs/adr/0002-tabs.md), and [automatic sleep decision](docs/adr/0014-automatic-sleep.md).
 
 > [!WARNING]
-> **Coeur is missing recent Chrome security fixes, several of them critical.** Version 0.4.0 and earlier use Chromium 158.0.8127.108 or older, without the fixes Chrome published in December 2026. No stable CEF build, the engine Coeur is based on, has all of them yet. Until Coeur updates its engine, visit only sites you trust and do not use it for banking, email or other sensitive accounts.
+> **Coeur is missing recent Chrome security fixes, several of them critical.** Coeur uses Chromium 160.0.8195.19 of 9 December 2026, without the fixes Chrome published since. Version 0.4.1 and earlier use Chromium 158 or older, and miss more of them. CEF, the engine Coeur is based on, has no build with all of these fixes yet. Until Coeur updates its engine, visit only sites you trust and do not use it for banking, email or other sensitive accounts.
 
 This is an experimental, unsigned alpha. See the [security review and remaining risks](docs/adr/0015-distribution.md).
 
@@ -28,7 +28,7 @@ Version 0.1.0 and copies that run without being installed do not update themselv
 
 ## Build and run
 
-Install [rustup](https://rustup.rs), which obtains the pinned Rust version, Visual Studio Build Tools with **Desktop development with C++** and a Windows SDK, and PowerShell 7. Use an x64 Developer PowerShell and run from the repository root. The first build needs internet access to crates.io and the CEF Automated Builds CDN.
+Install [rustup](https://rustup.rs), which obtains the pinned Rust version, Visual Studio Build Tools with **Desktop development with C++** and a Windows SDK, and PowerShell 7. Use an x64 Developer PowerShell and run from the repository root. The first build needs internet access to crates.io and GitHub.
 
 ```powershell
 rustup toolchain install
@@ -36,7 +36,7 @@ rustup toolchain install
 .\target\release\coeur_browser.exe
 ```
 
-The script obtains the pinned Windows x64 CEF SDK, verifies its SHA-256 digest, and builds with the Cargo lockfile. It puts the CEF bootstrap with the name and icon of Coeur, `coeur_browser.dll`, the CEF runtime DLLs, resources, locales, and CEF license and credits in `target/release`. Keep the staged files together when moving or comparing builds. Keep a complete copy of the previous staging directory if you need to roll back. The dot-sourced command sets up the import-library path for Cargo commands in the current shell. The build pairs cef-rs `158.1.1+158.0.7` with CEF `158.0.7` and Chromium `158.0.8127.108`. [cef-rs](https://github.com/tauri-apps/cef-rs/tree/6c4b3df07387a600a2dc77e0a8cf2f4c87cdcb46) · [CEF Automated Builds](https://cef-builds.spotifycdn.com/index.html)
+The script obtains the pinned Windows x64 engine from the releases of this repository, verifies its SHA-256 digest, and builds with the Cargo lockfile. It puts the CEF bootstrap with the name and icon of Coeur, `coeur_browser.dll`, the CEF runtime DLLs, resources, locales, and CEF license and credits in `target/release`. Keep the staged files together when moving or comparing builds. Keep a complete copy of the previous staging directory if you need to roll back. The dot-sourced command sets up the import-library path for Cargo commands in the current shell. The build pairs cef-rs `158.1.1+158.0.7` with CEF `160.1.0` and Chromium `160.0.8195.19`. The engine is CEF built with the video and sound decoders of Windows, as described in [`engine`](engine/README.md). You only need to build it yourself to change it. [cef-rs](https://github.com/tauri-apps/cef-rs/tree/6c4b3df07387a600a2dc77e0a8cf2f4c87cdcb46) · [CEF Automated Builds](https://cef-builds.spotifycdn.com/index.html)
 
 ```powershell
 cargo fmt --all -- --check
@@ -273,7 +273,7 @@ The Windows entry point uses CEF's matching sandbox-enabled bootstrap executable
 
 - The supported target is Windows 11 x86-64. The prototype has one window. User-initiated HTTP(S) links that request a supported tab disposition can open a new tab. Other pop-ups and links to other programs are blocked.
 - Restored background tabs initially use only session metadata. A live background view keeps its Chromium state until closed or discarded. This release implements discard and reload. Multi-window support, extensions, and synchronization are not available.
-- Videos and calls that need H.264, HEVC or AAC, and protected streaming services, do not play. PDF files open in the browser. See the [details](docs/adr/0010-documents-and-media.md).
+- H.264 video needs a graphics card that decodes it, which is the case of nearly every PC but not of most virtual machines. AAC sound needs the Media Feature Pack on the N editions of Windows. HEVC and protected streaming services do not play. See the [decision and its limits](docs/adr/0023-windows-decoders.md). PDF files open in the browser.
 - Chromium remembers the zoom chosen for each site in the profile. Erasing the history keeps it, erasing all browsing data removes it.
 - The [compatibility report](docs/compatibility.md) lists what was tested. Hardware acceleration across drivers, IME, screen readers, and mixed-DPI behavior need broader coverage.
 

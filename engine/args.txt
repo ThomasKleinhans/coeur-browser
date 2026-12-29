@@ -1,0 +1,12 @@
+is_official_build=true
+symbol_level=0
+blink_symbol_level=0
+v8_symbol_level=0
+proprietary_codecs=true
+ffmpeg_branding=Chromium
+enable_ffmpeg_video_decoders=false
+media_use_openh264=false
+enable_hevc_parser_and_hw_decoder=false
+enable_platform_hevc=false
+enable_platform_dolby_vision=false
+enable_platform_encrypted_dolby_vision=false
