@@ -1,6 +1,6 @@
 # Compatibility report
 
-State of the version after 0.4.1, with Chromium 160, on one Windows 11 PC on 29 December 2026. "Not tested" does not mean that it works.
+State of version 0.5.0, with Chromium 160, on one Windows 11 PC on 29 December 2026. "Not tested" does not mean that it works.
 
 ## Web features
 
